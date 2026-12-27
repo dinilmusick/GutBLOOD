@@ -1,0 +1,63 @@
+namespace gut_blood.identity
+
+@derive(Eq, Show)
+pub struct IdentityRef {
+    pub kind: str
+    pub id: str
+}
+
+@derive(Copy, Eq, Show)
+pub enum IdentityError {
+    InvalidKind
+    InvalidId
+}
+
+pub fn is_identity_kind(value: str) -> bool {
+    value == "application"
+        || value == "deployment"
+        || value == "oauth_client"
+        || value == "user"
+        || value == "workspace"
+        || value == "ui_session"
+}
+
+priv fn is_ascii_alnum(b: u8) -> bool {
+    (b >= 48u8 && b <= 57u8)
+        || (b >= 65u8 && b <= 90u8)
+        || (b >= 97u8 && b <= 122u8)
+}
+
+priv fn is_allowed_tail(b: u8) -> bool {
+    is_ascii_alnum(b) || b == 46u8 || b == 95u8 || b == 58u8 || b == 45u8
+}
+
+/// Matches /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/ with byte-exact ASCII semantics.
+pub fn valid_identity_id(value: str) -> bool {
+    let n = value.len()
+    if n == 0u64 || n > 256u64 {
+        return false
+    }
+    if !is_ascii_alnum(value.byte(0u64)) {
+        return false
+    }
+    for i in 1u64..n {
+        if !is_allowed_tail(value.byte(i)) {
+            return false
+        }
+    }
+    true
+}
+
+pub fn identity_ref(kind: str, id: str) -> IdentityRef fails { IdentityError } {
+    if !is_identity_kind(kind) {
+        fail .InvalidKind
+    }
+    if !valid_identity_id(id) {
+        fail .InvalidId
+    }
+    IdentityRef { kind: kind.clone(), id: id.clone() }
+}
+
+pub fn format_identity(ref_val: IdentityRef) -> str {
+    "${ref_val.kind}:${ref_val.id}"
+}
