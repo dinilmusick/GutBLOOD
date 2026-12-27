@@ -1,0 +1,66 @@
+namespace gut_blood.strings
+
+@derive(Copy, Eq, Show)
+pub enum TruncateError {
+    NegativeLength
+}
+
+priv fn char_count(s: str) -> u64 {
+    let count: u64 = 0u64
+    for _ in s.chars() {
+        count += 1u64
+    }
+    count
+}
+
+pub fn truncate(value: str, max_length: i64, omission: str) -> str fails { TruncateError } {
+    if max_length < 0i64 {
+        fail .NegativeLength
+    }
+    let limit = max_length.to_u64()
+    let total = char_count(value)
+    if total <= limit {
+        return value.clone()
+    }
+    let om_len = char_count(omission)
+    if limit <= om_len {
+        return omission.clone()
+    }
+    let keep = limit - om_len
+    let out = ""
+    let taken: u64 = 0u64
+    for c in value.chars() {
+        if taken < keep {
+            out.push_char(c)
+            taken += 1u64
+        }
+    }
+    out.push(omission)
+    out
+}
+
+pub fn truncate_default(value: str, max_length: i64) -> str fails { TruncateError } {
+    truncate(value, max_length, "...")?
+}
+
+pub fn normalize_whitespace(value: str) -> str {
+    let trimmed = value.trim()
+    if trimmed.is_empty() {
+        return ""
+    }
+    let out = ""
+    let prev_space = false
+    for c in trimmed.chars() {
+        let is_ws = c == 32u32 || c == 9u32 || c == 10u32 || c == 13u32
+        if is_ws {
+            if !prev_space {
+                out.push(" ")
+                prev_space = true
+            }
+        } else {
+            out.push_char(c)
+            prev_space = false
+        }
+    }
+    out
+}
