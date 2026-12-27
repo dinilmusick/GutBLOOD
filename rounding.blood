@@ -1,0 +1,48 @@
+namespace gut_blood.rounding
+
+@derive(Copy, Eq, Show)
+pub enum RoundError {
+    NegativePrecision
+    UnsupportedPrecision
+}
+
+priv fn pow10(decimals: u64) -> f64 {
+    let acc: f64 = 1.0f64
+    for _ in 0u64..decimals {
+        acc = acc * 10.0f64
+    }
+    acc
+}
+
+priv fn floor_f64(x: f64) -> f64 {
+    let i = x.to_i64()
+    let f = i.to_f64()
+    if x < f { f - 1.0f64 } else { f }
+}
+
+priv fn js_round_unit(value: f64) -> f64 {
+    if value == 0.0f64 {
+        return 0.0f64
+    }
+    let lower = floor_f64(value)
+    if value - lower >= 0.5f64 {
+        lower + 1.0f64
+    } else {
+        lower
+    }
+}
+
+/// Decimal rounding with JavaScript ties-to-positive-infinity behavior.
+pub fn round_to(value: f64, decimals: i64) -> f64 fails { RoundError } {
+    if decimals < 0i64 {
+        fail .NegativePrecision
+    }
+    if decimals > 12i64 {
+        fail .UnsupportedPrecision
+    }
+    if decimals == 0i64 {
+        return js_round_unit(value)
+    }
+    let factor = pow10(decimals.to_u64())
+    js_round_unit(value * factor) / factor
+}
