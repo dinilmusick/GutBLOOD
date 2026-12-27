@@ -1,0 +1,40 @@
+namespace gut_blood.arrays
+
+@derive(Copy, Eq, Show)
+pub enum ChunkError {
+    InvalidSize
+}
+
+pub fn chunk_u64(values: [u64], size: u64) -> Vec<Vec<u64>> fails { ChunkError } {
+    if size == 0u64 {
+        fail .InvalidSize
+    }
+    let out: Vec<Vec<u64>> = []
+    let n = values.len()
+    if n == 0u64 {
+        return out
+    }
+    let i: u64 = 0u64
+    while i < n {
+        let part: Vec<u64> = []
+        let end = std.num.min(i + size, n)
+        for j in i..end {
+            part.push(values[j])
+        }
+        out.push(move part)
+        i = end
+    }
+    out
+}
+
+pub fn uniq_str(values: [str]) -> Vec<str> {
+    let seen: Set<str> = Set.new()
+    let out: Vec<str> = []
+    for item in values {
+        if !seen.contains(item) {
+            let _ = seen.insert(item.clone())
+            out.push(item.clone())
+        }
+    }
+    out
+}
