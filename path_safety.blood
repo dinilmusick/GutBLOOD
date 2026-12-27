@@ -1,0 +1,122 @@
+namespace gut_blood.path_safety
+
+@derive(Copy, Eq, Show)
+pub enum PathError {
+    InvalidCharacter
+    InvalidPercentEncoding
+    UnsafeSegment
+    TooDeeplyEncoded
+    EmptyPath
+}
+
+priv fn hex_val(b: u8) -> Option<u8> {
+    if b >= 48u8 && b <= 57u8 {
+        return .Some(b - 48u8)
+    }
+    if b >= 97u8 && b <= 102u8 {
+        return .Some(b - 97u8 + 10u8)
+    }
+    if b >= 65u8 && b <= 70u8 {
+        return .Some(b - 65u8 + 10u8)
+    }
+    .None
+}
+
+priv fn has_invalid_char(bytes: [u8]) -> bool {
+    for b in bytes {
+        if b == 92u8 || b == 63u8 || b == 35u8 || b < 32u8 || b == 127u8 {
+            return true
+        }
+    }
+    false
+}
+
+priv fn has_slash(bytes: [u8]) -> bool {
+    for b in bytes {
+        if b == 47u8 {
+            return true
+        }
+    }
+    false
+}
+
+priv fn is_dot_segment(bytes: [u8]) -> bool {
+    let n = bytes.len()
+    if n == 1u64 && bytes[0u64] == 46u8 {
+        return true
+    }
+    if n == 2u64 && bytes[0u64] == 46u8 && bytes[1u64] == 46u8 {
+        return true
+    }
+    false
+}
+
+priv fn has_encoded_escape(bytes: [u8]) -> bool {
+    let n = bytes.len()
+    if n < 3u64 {
+        return false
+    }
+    for i in 0u64..(n - 2u64) {
+        if bytes[i] == 37u8 && hex_val(bytes[i + 1u64]).is_some() && hex_val(bytes[i + 2u64]).is_some() {
+            return true
+        }
+    }
+    false
+}
+
+priv fn decode_once(bytes: [u8]) -> Vec<u8> fails { PathError } {
+    let out = std.bytes.Bytes.with_capacity(bytes.len())
+    let n = bytes.len()
+    let i: u64 = 0u64
+    while i < n {
+        if bytes[i] == 37u8 {
+            if i + 2u64 >= n {
+                fail .InvalidPercentEncoding
+            }
+            let .Some(hi) = hex_val(bytes[i + 1u64]) else { fail .InvalidPercentEncoding }
+            let .Some(lo) = hex_val(bytes[i + 2u64]) else { fail .InvalidPercentEncoding }
+            out.push_byte(hi * 16u8 + lo)
+            i += 3u64
+        } else {
+            out.push_byte(bytes[i])
+            i += 1u64
+        }
+    }
+    let _ = try { out.to_str()? } catch { _ => fail .InvalidPercentEncoding }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv fn validate_segment(segment: str) -> () fails { PathError } {
+    let value = std.bytes.of_str(segment)
+    for _ in 0u64..8u64 {
+        value = decode_once(value.view_of())?
+        let view = value.view_of()
+        if has_invalid_char(view) || has_slash(view) || is_dot_segment(view) {
+            fail .UnsafeSegment
+        }
+        if !has_encoded_escape(view) {
+            return ()
+        }
+    }
+    fail .TooDeeplyEncoded
+}
+
+/// Normalize a storage-relative path, preserving harmless Unicode and filenames.
+pub fn normalize_storage_path(path: str) -> str fails { PathError } {
+    let raw = std.bytes.of_str(path)
+    if has_invalid_char(raw.view_of()) {
+        fail .InvalidCharacter
+    }
+    let parts = path.split("/")
+    let clean: Vec<str> = []
+    for part in parts {
+        if !part.is_empty() {
+            validate_segment(part)?
+            clean.push(part.clone())
+        }
+    }
+    if clean.is_empty() {
+        fail .EmptyPath
+    }
+    std.text.join(clean, "/")
+}
