@@ -1,0 +1,102 @@
+namespace gut_blood.tests
+
+test "identity kinds and wire validation" {
+    assert gut_blood.identity.is_identity_kind("application")
+    assert gut_blood.identity.is_identity_kind("workspace")
+    assert !gut_blood.identity.is_identity_kind("unknown")
+    assert gut_blood.identity.valid_identity_id("app_01:main-v2.0")
+    assert !gut_blood.identity.valid_identity_id("")
+    assert !gut_blood.identity.valid_identity_id("-bad-start")
+    assert !gut_blood.identity.valid_identity_id("has space")
+    let r = gut_blood.identity.identity_ref("application", "skipo_app_1")?
+    assert gut_blood.identity.format_identity(r) == "application:skipo_app_1"
+}
+
+test "identity rejects invalid kind and id" {
+    let bad_kind = try {
+        let _ = gut_blood.identity.identity_ref("nope", "abc")?
+        false
+    } catch {
+        gut_blood.identity.IdentityError.InvalidKind => true
+        _ => false
+    }
+    assert bad_kind
+
+    let bad_id = try {
+        let _ = gut_blood.identity.identity_ref("user", ".hidden")?
+        false
+    } catch {
+        gut_blood.identity.IdentityError.InvalidId => true
+        _ => false
+    }
+    assert bad_id
+}
+
+test "path safety normalizes safe paths and blocks traversal" {
+    assert gut_blood.path_safety.normalize_storage_path("a/b/c.txt")? == "a/b/c.txt"
+    assert gut_blood.path_safety.normalize_storage_path("/assets//100%25-safe.txt")? == "assets/100%25-safe.txt"
+
+    let blocked_dotdot = try {
+        let _ = gut_blood.path_safety.normalize_storage_path("a/../secret.txt")?
+        false
+    } catch {
+        gut_blood.path_safety.PathError.UnsafeSegment => true
+        _ => false
+    }
+    assert blocked_dotdot
+
+    let blocked_encoded = try {
+        let _ = gut_blood.path_safety.normalize_storage_path("a/%2e%2e/secret.txt")?
+        false
+    } catch {
+        gut_blood.path_safety.PathError.UnsafeSegment => true
+        _ => false
+    }
+    assert blocked_encoded
+
+    let blocked_backslash = try {
+        let _ = gut_blood.path_safety.normalize_storage_path("a\\b.txt")?
+        false
+    } catch {
+        gut_blood.path_safety.PathError.InvalidCharacter => true
+        _ => false
+    }
+    assert blocked_backslash
+}
+
+test "rounding decimal precision and errors" {
+    assert gut_blood.rounding.round_to(1.235f64, 2i64)? == 1.24f64
+    assert gut_blood.rounding.round_to(2.5f64, 0i64)? == 3.0f64
+    assert gut_blood.rounding.round_to(-2.5f64, 0i64)? == -2.0f64
+
+    let neg = try {
+        let _ = gut_blood.rounding.round_to(1.5f64, -1i64)?
+        false
+    } catch {
+        gut_blood.rounding.RoundError.NegativePrecision => true
+        _ => false
+    }
+    assert neg
+}
+
+test "strings truncate and normalize whitespace" {
+    assert gut_blood.strings.truncate("abcdef", 5i64, "...")? == "ab..."
+    assert gut_blood.strings.truncate("abcdef", 2i64, "...")? == "..."
+    assert gut_blood.strings.truncate("abc", 3i64, "...")? == "abc"
+    assert gut_blood.strings.truncate_default("hello world", 8i64)? == "hello..."
+    assert gut_blood.strings.normalize_whitespace("  hello   skipo \n  blood  ") == "hello skipo blood"
+}
+
+test "arrays chunk and uniq" {
+    let chunks = gut_blood.arrays.chunk_u64([1u64, 2u64, 3u64, 4u64, 5u64], 2u64)?
+    assert chunks.len() == 3u64
+    assert chunks[0u64].len() == 2u64
+    assert chunks[2u64].len() == 1u64
+    assert chunks[2u64][0u64] == 5u64
+
+    let dedup = gut_blood.arrays.uniq_str(["a", "b", "a", "c", "b"])
+    assert dedup.len() == 3u64
+    assert dedup[0u64] == "a"
+    assert dedup[1u64] == "b"
+    assert dedup[2u64] == "c"
+}
