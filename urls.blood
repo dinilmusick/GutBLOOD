@@ -1,0 +1,145 @@
+namespace gut_blood.urls
+
+// URL parsing, validation, normalization, and query parameter utilities
+// Parity with GutTS src/urls/* and src/api/url-apis.ts.
+
+@derive(Copy, Eq, Show)
+pub enum UrlError {
+    EmptyUrl
+    MissingScheme
+    InvalidScheme
+    MissingHost
+    UnsafeProtocol
+}
+
+@derive(Show)
+pub struct QueryParam {
+    pub key: str
+    pub value: str
+}
+
+@derive(Show)
+pub struct ParsedUrl {
+    pub scheme: str
+    pub host: str
+    pub path: str
+    pub query: str
+    pub fragment: str
+}
+
+priv fn ascii_lower(s: str) -> str {
+    let out = ""
+    for c in s.chars() {
+        if c >= 65u32 && c <= 90u32 {
+            out.push_char(std.text.Char(c + 32u32))
+        } else {
+            out.push_char(c)
+        }
+    }
+    out
+}
+
+pub fn is_safe_http_scheme(scheme: str) -> bool {
+    let s = ascii_lower(scheme.trim())
+    s == "http" || s == "https"
+}
+
+pub fn parse_url(raw: str) -> ParsedUrl fails { UrlError } {
+    let trimmed = raw.trim()
+    if trimmed.is_empty() {
+        fail .EmptyUrl
+    }
+    let sep_parts = trimmed.split("://")
+    if sep_parts.len() < 2u64 {
+        fail .MissingScheme
+    }
+    let scheme = ascii_lower(sep_parts[0u64].trim())
+    if scheme.is_empty() {
+        fail .InvalidScheme
+    }
+    if scheme == "javascript" || scheme == "data" || scheme == "vbscript" {
+        fail .UnsafeProtocol
+    }
+
+    let rest = sep_parts[1u64]
+    let frag_parts = rest.split("#")
+    let before_frag = frag_parts[0u64]
+    let fragment = if frag_parts.len() > 1u64 { frag_parts[1u64].clone() } else { "" }
+
+    let q_parts = before_frag.split("?")
+    let authority_and_path = q_parts[0u64]
+    let query = if q_parts.len() > 1u64 { q_parts[1u64].clone() } else { "" }
+
+    let slash_parts = authority_and_path.split("/")
+    let host = ascii_lower(slash_parts[0u64].trim())
+    if host.is_empty() {
+        fail .MissingHost
+    }
+
+    let path = if slash_parts.len() <= 1u64 {
+        "/"
+    } else {
+        let segs: Vec<str> = Vec.new()
+        for i in 1..slash_parts.len() {
+            if !slash_parts[i].is_empty() {
+                segs.push(slash_parts[i].clone())
+            }
+        }
+        if segs.is_empty() { "/" } else { "/${std.text.join(segs, "/")}" }
+    }
+
+    ParsedUrl {
+        scheme: scheme
+        host: host
+        path: path
+        query: query
+        fragment: fragment
+    }
+}
+
+pub fn parse_query_params(query: str) -> Vec<QueryParam> {
+    let out: Vec<QueryParam> = Vec.new()
+    let trimmed = query.trim()
+    if trimmed.is_empty() {
+        return move out
+    }
+    let pairs = trimmed.split("&")
+    for i in 0..pairs.len() {
+        if pairs[i].is_empty() {
+            continue
+        }
+        let kv = pairs[i].split("=")
+        let k = kv[0u64].trim().clone()
+        let v = if kv.len() > 1u64 { kv[1u64].trim().clone() } else { "" }
+        if !k.is_empty() {
+            out.push(QueryParam { key: k, value: v })
+        }
+    }
+    move out
+}
+
+pub fn join_url_path(base_url: str, segment: str) -> str fails { UrlError } {
+    let parsed = parse_url(base_url)?
+    let seg = segment.trim()
+    let clean_seg = if seg.starts_with("/") {
+        let s = ""
+        let first = true
+        for c in seg.chars() {
+            if first {
+                first = false
+                continue
+            }
+            s.push_char(c)
+        }
+        s
+    } else {
+        seg.clone()
+    }
+    if clean_seg.is_empty() {
+        return "${parsed.scheme}://${parsed.host}${parsed.path}"
+    }
+    if parsed.path == "/" {
+        return "${parsed.scheme}://${parsed.host}/${clean_seg}"
+    }
+    "${parsed.scheme}://${parsed.host}${parsed.path}/${clean_seg}"
+}
