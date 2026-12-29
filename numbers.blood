@@ -1,0 +1,72 @@
+namespace gut_blood.numbers
+
+// Numeric operations, clamping, interpolation, and engineering unit helpers
+// Parity with GutTS src/numbers/*, src/engineering/*, and src/api/number-apis.ts.
+
+@derive(Copy, Eq, Show)
+pub enum NumberError {
+    InvalidRange
+    DivisionByZero
+    OutOfBounds
+}
+
+@derive(Copy, Eq, Show)
+pub enum EngineeringUnit {
+    Milliseconds
+    Seconds
+    Bytes
+    Kilobytes
+    Megabytes
+    Hertz
+    Decibels
+}
+
+pub fn clamp_f64(value: f64, min_val: f64, max_val: f64) -> f64 fails { NumberError } {
+    if min_val > max_val {
+        fail .InvalidRange
+    }
+    if value < min_val { return min_val }
+    if value > max_val { return max_val }
+    value
+}
+
+pub fn lerp(start: f64, end: f64, t: f64) -> f64 {
+    start + (end - start) * t
+}
+
+pub fn safe_div(numerator: f64, denominator: f64) -> f64 fails { NumberError } {
+    if denominator == 0.0f64 {
+        fail .DivisionByZero
+    }
+    numerator / denominator
+}
+
+pub fn normalize_in_range(value: f64, min_val: f64, max_val: f64) -> f64 fails { NumberError } {
+    if max_val <= min_val {
+        fail .InvalidRange
+    }
+    clamp_f64((value - min_val) / (max_val - min_val), 0.0f64, 1.0f64)?
+}
+
+pub fn convert_bytes(value: f64, from: EngineeringUnit, to: EngineeringUnit) -> f64 fails { NumberError } {
+    let as_bytes = match from {
+        .Bytes => value
+        .Kilobytes => value * 1024.0f64
+        .Megabytes => value * 1048576.0f64
+        _ => fail .InvalidRange
+    }
+    match to {
+        .Bytes => as_bytes
+        .Kilobytes => as_bytes / 1024.0f64
+        .Megabytes => as_bytes / 1048576.0f64
+        _ => fail .InvalidRange
+    }
+}
+
+pub fn ms_to_seconds(ms: f64) -> f64 {
+    ms / 1000.0f64
+}
+
+pub fn seconds_to_ms(sec: f64) -> f64 {
+    sec * 1000.0f64
+}
