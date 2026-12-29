@@ -1,0 +1,120 @@
+namespace gut_blood.models
+
+// Model library, residency tracking, and storage provider contracts
+// Parity with GutTS src/models/* (minilm, ettin, smollm2, needle3, whistle) & src/storage/*.
+// For native Blood tensor/tokenization runtimes, pair with phren0logy/blood-affinity & phren0logy/blood-avidity.
+
+@derive(Copy, Eq, Show)
+pub enum ModelError {
+    DuplicateModel
+    ModelNotFound
+    InvalidMemoryBudget
+    InvalidStorageTarget
+}
+
+@derive(Copy, Eq, Show)
+pub enum ModelResidency {
+    Unloaded
+    Warming
+    Resident
+    Evicted
+}
+
+@derive(Copy, Eq, Show)
+pub enum ModelTaskKind {
+    Embedding
+    Classification
+    Generation
+    AudioSpeech
+}
+
+@derive(Copy, Eq, Show)
+pub enum StorageProviderKind {
+    S3Compatible
+    GoogleDrive
+    LocalFilesystem
+}
+
+@derive(Show)
+pub struct ModelSpec {
+    pub id: str
+    pub family: str
+    pub task: ModelTaskKind
+    pub memory_mb: u64
+    pub residency: ModelResidency
+}
+
+@derive(Show)
+pub struct StorageTargetSpec {
+    pub target_id: str
+    pub provider: StorageProviderKind
+    pub bucket_or_folder: str
+    pub prefix: str
+}
+
+pub struct ModelRegistry {
+    pub models: Vec<ModelSpec>
+    pub max_resident_mb: u64
+}
+
+pub fn ModelRegistry.with_defaults(max_resident_mb: u64) -> ModelRegistry fails { ModelError } {
+    if max_resident_mb == 0u64 {
+        fail .InvalidMemoryBudget
+    }
+    let reg = ModelRegistry {
+        models: Vec.new()
+        max_resident_mb: max_resident_mb
+    }
+    reg.models.push(ModelSpec { id: "minilm", family: "all-MiniLM-L6-v2", task: .Embedding, memory_mb: 90u64, residency: .Unloaded })
+    reg.models.push(ModelSpec { id: "ettin", family: "ettin-encoder", task: .Classification, memory_mb: 160u64, residency: .Unloaded })
+    reg.models.push(ModelSpec { id: "smollm2", family: "SmolLM2", task: .Generation, memory_mb: 512u64, residency: .Unloaded })
+    reg.models.push(ModelSpec { id: "needle3", family: "needle3-rerank", task: .Classification, memory_mb: 128u64, residency: .Unloaded })
+    reg.models.push(ModelSpec { id: "whistle", family: "whistle-asr", task: .AudioSpeech, memory_mb: 256u64, residency: .Unloaded })
+    move reg
+}
+
+pub fn ModelRegistry.resident_memory_mb(reg: ModelRegistry) -> u64 {
+    let total = 0u64
+    for i in 0..reg.models.len() {
+        if reg.models[i].residency == .Resident {
+            total += reg.models[i].memory_mb
+        }
+    }
+    total
+}
+
+pub fn ModelRegistry.load_model(mut reg: ModelRegistry, id: str) -> ModelResidency fails { ModelError } {
+    let idx_opt: Option<u64> = for i in 0..reg.models.len() {
+        if reg.models[i].id == id {
+            break .Some(i)
+        }
+    } else {
+        .None
+    }
+    let idx = match idx_opt {
+        .Some(i) => i
+        .None => fail .ModelNotFound
+    }
+    let needed = reg.models[idx].memory_mb
+    if needed > reg.max_resident_mb {
+        fail .InvalidMemoryBudget
+    }
+    // Evict other resident models if over budget
+    for i in 0..reg.models.len() {
+        if reg.resident_memory_mb() + needed <= reg.max_resident_mb {
+            break
+        }
+        if i != idx && reg.models[i].residency == .Resident {
+            reg.models[i].residency = .Evicted
+        }
+    }
+    reg.models[idx].residency = .Resident
+    .Resident
+}
+
+pub fn validate_storage_target(spec: StorageTargetSpec) -> () fails { ModelError } {
+    if spec.target_id.trim().is_empty() || spec.bucket_or_folder.trim().is_empty() {
+        fail .InvalidStorageTarget
+    }
+    ()
+}
