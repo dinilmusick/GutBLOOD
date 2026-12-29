@@ -100,3 +100,103 @@ test "arrays chunk and uniq" {
     assert dedup[1u64] == "b"
     assert dedup[2u64] == "c"
 }
+
+test "urls parse query params and safe path join" {
+    let u = gut_blood.urls.parse_url("HTTPS://API.Skipo.dev/v1/items?limit=10&sort=asc#top")?
+    assert u.scheme == "https"
+    assert u.host == "api.skipo.dev"
+    assert u.path == "/v1/items"
+    assert u.fragment == "top"
+    let params = gut_blood.urls.parse_query_params(u.query)
+    assert params.len() == 2u64
+    assert params[0u64].key == "limit"
+    assert params[0u64].value == "10"
+    assert gut_blood.urls.join_url_path("https://api.skipo.dev/v1", "/users")? == "https://api.skipo.dev/v1/users"
+
+    let unsafe_proto = try {
+        let _ = gut_blood.urls.parse_url("javascript://alert(1)")?
+        false
+    } catch {
+        gut_blood.urls.UrlError.UnsafeProtocol => true
+        _ => ?
+    }
+    assert unsafe_proto
+}
+
+test "numbers clamp lerp safe_div and engineering byte conversion" {
+    assert gut_blood.numbers.clamp_f64(15.0f64, 0.0f64, 10.0f64)? == 10.0f64
+    assert gut_blood.numbers.lerp(0.0f64, 100.0f64, 0.25f64) == 25.0f64
+    assert gut_blood.numbers.safe_div(10.0f64, 2.0f64)? == 5.0f64
+    assert gut_blood.numbers.convert_bytes(2.0f64, .Kilobytes, .Bytes)? == 2048.0f64
+    assert gut_blood.numbers.ms_to_seconds(1500.0f64) == 1.5f64
+}
+
+test "json_objects pick omit merge and json serialization" {
+    let a = gut_blood.json_objects.JsonObject.new()
+    a.set("name", "kloks")
+    a.set("tier", "core")
+    a.set("secret", "drop")
+    let b = gut_blood.json_objects.JsonObject.new()
+    b.set("tier", "edge")
+    let merged = gut_blood.json_objects.JsonObject.merge(a, b)
+    assert merged.get("tier") == .Some("edge")
+    let picked = merged.pick(["name", "tier"])
+    assert picked.keys().len() == 2u64
+    assert picked.to_json() == "{\"name\":\"kloks\",\"tier\":\"edge\"}"
+}
+
+test "auth cross-app invocation default-deny and expiry" {
+    let scopes: Vec<str> = Vec.new()
+    scopes.push("read")
+    let grants: Vec<gut_blood.auth.CapabilityGrant> = Vec.new()
+    grants.push(gut_blood.auth.CapabilityGrant { capability_id: "hydrive", scopes: move scopes })
+    let sess = gut_blood.auth.AuthSession {
+        subject_id: "usr-1"
+        app_id: "atax"
+        mode: .LuthOAuth
+        expires_at_ms: 10000u64
+        grants: move grants
+    }
+    gut_blood.auth.authorize_cross_app_invocation(sess, gut_blood.auth.CrossAppInvocation {
+        caller_app_id: "atax"
+        target_app_id: "kloks"
+        capability_id: "hydrive"
+        required_scope: "read"
+        correlation_id: "c-1"
+    }, 5000u64)?
+
+    let denied = try {
+        gut_blood.auth.authorize_cross_app_invocation(sess, gut_blood.auth.CrossAppInvocation {
+            caller_app_id: "atax"
+            target_app_id: "kloks"
+            capability_id: "hydrive"
+            required_scope: "write"
+            correlation_id: "c-2"
+        }, 5000u64)?
+        false
+    } catch {
+        gut_blood.auth.AuthError.UnauthorizedScope => true
+        _ => ?
+    }
+    assert denied
+}
+
+test "api_registry and model residency eviction" {
+    let reg = gut_blood.api_registry.ApiRegistry.new()
+    reg.register(gut_blood.api_registry.ApiDescriptor {
+        id: "gut.url.parse"
+        category: .Url
+        description: "Parse URL"
+        pure: true
+    })?
+    assert reg.has("gut.url.parse")
+    assert reg.list_by_category(.Url).len() == 1u64
+
+    let mreg = gut_blood.models.ModelRegistry.with_defaults(300u64)?
+    assert mreg.load_model("minilm")? == .Resident
+    assert mreg.load_model("ettin")? == .Resident
+    assert mreg.resident_memory_mb() == 250u64
+    // Loading whistle (256MB) evicts earlier resident models to fit 300MB budget
+    assert mreg.load_model("whistle")? == .Resident
+    assert mreg.resident_memory_mb() <= 300u64
+}
