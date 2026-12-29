@@ -1,0 +1,83 @@
+namespace gut_blood.auth
+
+// Auth, Capability, OAuth, and Cross-App Invocation contracts
+// Parity with GutTS src/auth/* (LuthAuth, CapabilityContract, CrossAppInvocation).
+// For cryptographic JWT/TLS verification, pair with anomalyco/blood pkg/jwt and ahmethacibalgil/blood-edict.
+
+@derive(Copy, Eq, Show)
+pub enum AuthError {
+    InvalidAppId
+    InvalidTarget
+    UnauthorizedScope
+    ExpiredSession
+    MissingCapability
+}
+
+@derive(Copy, Eq, Show)
+pub enum AuthMode {
+    LuthOAuth
+    ApplicationToken
+    NativeOAuth
+}
+
+@derive(Show)
+pub struct CapabilityGrant {
+    pub capability_id: str
+    pub scopes: Vec<str>
+}
+
+@derive(Show)
+pub struct AuthSession {
+    pub subject_id: str
+    pub app_id: str
+    pub mode: AuthMode
+    pub expires_at_ms: u64
+    pub grants: Vec<CapabilityGrant>
+}
+
+@derive(Show)
+pub struct CrossAppInvocation {
+    pub caller_app_id: str
+    pub target_app_id: str
+    pub capability_id: str
+    pub required_scope: str
+    pub correlation_id: str
+}
+
+pub fn AuthSession.is_expired(sess: AuthSession, now_ms: u64) -> bool {
+    now_ms >= sess.expires_at_ms
+}
+
+pub fn AuthSession.has_scope(sess: AuthSession, capability_id: str, scope: str) -> bool {
+    for i in 0..sess.grants.len() {
+        if sess.grants[i].capability_id == capability_id {
+            for j in 0..sess.grants[i].scopes.len() {
+                if sess.grants[i].scopes[j] == scope || sess.grants[i].scopes[j] == "*" {
+                    return true
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Default-deny cross-app invocation authorization check.
+pub fn authorize_cross_app_invocation(
+    sess: AuthSession,
+    inv: CrossAppInvocation,
+    now_ms: u64,
+) -> () fails { AuthError } {
+    if inv.caller_app_id.trim().is_empty() || inv.target_app_id.trim().is_empty() {
+        fail .InvalidTarget
+    }
+    if sess.app_id != inv.caller_app_id {
+        fail .InvalidAppId
+    }
+    if sess.is_expired(now_ms) {
+        fail .ExpiredSession
+    }
+    if !sess.has_scope(inv.capability_id, inv.required_scope) {
+        fail .UnauthorizedScope
+    }
+    ()
+}
