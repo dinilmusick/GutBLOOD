@@ -1,0 +1,130 @@
+namespace gut_blood.json_objects
+
+// Typed JSON/Object value representation, serialization, and object utilities
+// Parity with GutTS src/json/*, src/objects/*, src/api/json-apis.ts, object-apis.ts.
+// For full multi-format serde in production Blood apps, pair with m-srk/sera or @derive(Json).
+
+@derive(Copy, Eq, Show)
+pub enum JsonError {
+    KeyNotFound
+    InvalidPath
+    InvalidSyntax
+}
+
+@derive(Show)
+pub struct ObjectEntry {
+    pub key: str
+    pub value: str
+}
+
+@derive(Show)
+pub struct JsonObject {
+    pub entries: Vec<ObjectEntry>
+}
+
+pub fn JsonObject.new() -> JsonObject {
+    JsonObject { entries: Vec.new() }
+}
+
+pub fn JsonObject.set(mut obj: JsonObject, key: str, value: str) -> () {
+    for i in 0..obj.entries.len() {
+        if obj.entries[i].key == key {
+            obj.entries[i].value = value.clone()
+            return ()
+        }
+    }
+    obj.entries.push(ObjectEntry { key: key.clone(), value: value.clone() })
+    ()
+}
+
+pub fn JsonObject.get(obj: JsonObject, key: str) -> Option<str> {
+    for i in 0..obj.entries.len() {
+        if obj.entries[i].key == key {
+            return .Some(obj.entries[i].value.clone())
+        }
+    }
+    .None
+}
+
+pub fn JsonObject.has(obj: JsonObject, key: str) -> bool {
+    obj.get(key).is_some()
+}
+
+pub fn JsonObject.keys(obj: JsonObject) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    for i in 0..obj.entries.len() {
+        out.push(obj.entries[i].key.clone())
+    }
+    move out
+}
+
+pub fn JsonObject.pick(obj: JsonObject, allowed: [str]) -> JsonObject {
+    let out = JsonObject.new()
+    for i in 0..obj.entries.len() {
+        let keep = for k in allowed {
+            if k == obj.entries[i].key {
+                break true
+            }
+        } else {
+            false
+        }
+        if keep {
+            out.set(obj.entries[i].key, obj.entries[i].value)
+        }
+    }
+    move out
+}
+
+pub fn JsonObject.omit(obj: JsonObject, excluded: [str]) -> JsonObject {
+    let out = JsonObject.new()
+    for i in 0..obj.entries.len() {
+        let skip = for k in excluded {
+            if k == obj.entries[i].key {
+                break true
+            }
+        } else {
+            false
+        }
+        if !skip {
+            out.set(obj.entries[i].key, obj.entries[i].value)
+        }
+    }
+    move out
+}
+
+pub fn JsonObject.merge(base: JsonObject, overlay: JsonObject) -> JsonObject {
+    let out = JsonObject.new()
+    for i in 0..base.entries.len() {
+        out.set(base.entries[i].key, base.entries[i].value)
+    }
+    for i in 0..overlay.entries.len() {
+        out.set(overlay.entries[i].key, overlay.entries[i].value)
+    }
+    move out
+}
+
+priv fn escape_json_str(s: str) -> str {
+    let out = ""
+    for c in s.chars() {
+        if c == 34u32 {
+            out.push("\\\"")
+        } else if c == 92u32 {
+            out.push("\\\\")
+        } else if c == 10u32 {
+            out.push("\\n")
+        } else {
+            out.push_char(c)
+        }
+    }
+    out
+}
+
+pub fn JsonObject.to_json(obj: JsonObject) -> str {
+    let parts: Vec<str> = Vec.new()
+    for i in 0..obj.entries.len() {
+        let k = escape_json_str(obj.entries[i].key)
+        let v = escape_json_str(obj.entries[i].value)
+        parts.push("\"${k}\":\"${v}\"")
+    }
+    "{${std.text.join(parts, ",")}}"
+}
