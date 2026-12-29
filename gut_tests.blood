@@ -18,7 +18,7 @@ test "identity rejects invalid kind and id" {
         false
     } catch {
         gut_blood.identity.IdentityError.InvalidKind => true
-        _ => false
+        _ => ?
     }
     assert bad_kind
 
@@ -27,7 +27,7 @@ test "identity rejects invalid kind and id" {
         false
     } catch {
         gut_blood.identity.IdentityError.InvalidId => true
-        _ => false
+        _ => ?
     }
     assert bad_id
 }
@@ -41,7 +41,7 @@ test "path safety normalizes safe paths and blocks traversal" {
         false
     } catch {
         gut_blood.path_safety.PathError.UnsafeSegment => true
-        _ => false
+        _ => ?
     }
     assert blocked_dotdot
 
@@ -50,7 +50,7 @@ test "path safety normalizes safe paths and blocks traversal" {
         false
     } catch {
         gut_blood.path_safety.PathError.UnsafeSegment => true
-        _ => false
+        _ => ?
     }
     assert blocked_encoded
 
@@ -59,7 +59,7 @@ test "path safety normalizes safe paths and blocks traversal" {
         false
     } catch {
         gut_blood.path_safety.PathError.InvalidCharacter => true
-        _ => false
+        _ => ?
     }
     assert blocked_backslash
 }
@@ -74,7 +74,7 @@ test "rounding decimal precision and errors" {
         false
     } catch {
         gut_blood.rounding.RoundError.NegativePrecision => true
-        _ => false
+        _ => ?
     }
     assert neg
 }
