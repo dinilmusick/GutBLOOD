@@ -1,0 +1,85 @@
+namespace gut_blood.api_registry
+
+// API registry, FOD node descriptors, and semantic input contracts
+// Parity with GutTS src/api/* and src/semantic-input/*.
+
+@derive(Copy, Eq, Show)
+pub enum ApiError {
+    EmptyId
+    DuplicateApi
+    ApiNotFound
+    EmptySemanticInput
+}
+
+@derive(Copy, Eq, Show)
+pub enum ApiCategory {
+    Array
+    String
+    Number
+    Object
+    Json
+    Url
+    Custom
+}
+
+@derive(Show)
+pub struct ApiDescriptor {
+    pub id: str
+    pub category: ApiCategory
+    pub description: str
+    pub pure: bool
+}
+
+@derive(Show)
+pub struct SemanticInput {
+    pub intent: str
+    pub payload: str
+    pub source_id: str
+}
+
+pub struct ApiRegistry {
+    pub apis: Vec<ApiDescriptor>
+}
+
+pub fn ApiRegistry.new() -> ApiRegistry {
+    ApiRegistry { apis: Vec.new() }
+}
+
+pub fn ApiRegistry.register(mut reg: ApiRegistry, move desc: ApiDescriptor) -> () fails { ApiError } {
+    if desc.id.trim().is_empty() {
+        fail .EmptyId
+    }
+    for i in 0..reg.apis.len() {
+        if reg.apis[i].id == desc.id {
+            fail .DuplicateApi
+        }
+    }
+    reg.apis.push(move desc)
+    ()
+}
+
+pub fn ApiRegistry.has(reg: ApiRegistry, id: str) -> bool {
+    for i in 0..reg.apis.len() {
+        if reg.apis[i].id == id {
+            return true
+        }
+    }
+    false
+}
+
+pub fn ApiRegistry.list_by_category(reg: ApiRegistry, category: ApiCategory) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    for i in 0..reg.apis.len() {
+        if reg.apis[i].category == category {
+            out.push(reg.apis[i].id.clone())
+        }
+    }
+    move out
+}
+
+pub fn validate_semantic_input(input: SemanticInput) -> () fails { ApiError } {
+    if input.intent.trim().is_empty() {
+        fail .EmptySemanticInput
+    }
+    ()
+}
