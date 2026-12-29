@@ -1,0 +1,128 @@
+namespace gut_blood.cross_app_oauth_tests
+
+test "oauth client registration validates pkce S256 and platform redirect uris" {
+    let redirects: Vec<str> = Vec.new()
+    redirects.push("http://127.0.0.1:43120/oauth/callback")
+    let hosts: Vec<str> = Vec.new()
+    let desktop_reg = gut_blood.cross_app_oauth.OAuthClientRegistrationV1 {
+        schema_version: 1u64
+        app_id: "atax_desktop"
+        client_id: "client_atax_desktop"
+        platform: .Desktop
+        public_client: true
+        pkce_method: "S256"
+        redirect_uris: move redirects
+        verified_hosts: move hosts
+    }
+    gut_blood.cross_app_oauth.validate_oauth_client_registration(desktop_reg)?
+
+    let mob_redirects: Vec<str> = Vec.new()
+    mob_redirects.push("https://atax.app/oauth/callback")
+    let mob_hosts: Vec<str> = Vec.new()
+    mob_hosts.push("atax.app")
+    let ios_reg = gut_blood.cross_app_oauth.OAuthClientRegistrationV1 {
+        schema_version: 1u64
+        app_id: "atax_ios"
+        client_id: "client_atax_ios"
+        platform: .Ios
+        public_client: true
+        pkce_method: "S256"
+        redirect_uris: move mob_redirects
+        verified_hosts: move mob_hosts
+    }
+    gut_blood.cross_app_oauth.validate_oauth_client_registration(ios_reg)?
+
+    let rejected_unverified = try {
+        gut_blood.cross_app_oauth.validate_oauth_redirect_uri("https://evil.app/cb", .Ios, ["atax.app"])?
+        false
+    } catch {
+        gut_blood.cross_app_oauth.CrossAppOAuthError.MobileHostNotVerified => true
+        _ => ?
+    }
+    assert rejected_unverified
+}
+
+test "scoped invocation capability matching cycle detection and failover policy" {
+    let desc = gut_blood.cross_app_oauth.CapabilityDescriptorV1 {
+        schema_version: 1u64
+        app_id: "kloks_app"
+        operation_id: "karma.compute"
+        revision: "v1"
+        display_name: "Karma Compute"
+        kind: .Backend
+        deployment_id: "dep_kloks_1"
+        session_permission: .None
+        workflow_id: ""
+        owner_user_id: ""
+        source_workspace_id: ""
+        published: false
+    }
+    let chain: Vec<str> = Vec.new()
+    chain.push("skipo_root")
+    chain.push("atax_app")
+    let inv = gut_blood.cross_app_oauth.ScopedInvocationV1 {
+        schema_version: 1u64
+        caller_app_id: "atax_app"
+        target_app_id: "kloks_app"
+        audience_app_id: "kloks_app"
+        principal_user_id: "user_1"
+        caller_workspace_id: "ws_1"
+        target_workspace_id: "ws_1"
+        operation_id: "karma.compute"
+        expected_revision: "v1"
+        operation_kind: .Backend
+        frontend_session_id: ""
+        frontend_consent_id: ""
+        frontend_permission: .None
+        grant_id: "grant_1"
+        trace_id: "trace_1"
+        active_app_chain: move chain
+        deadline_at_ms: 9000u64
+        max_depth: 8u64
+        remaining_calls: 5u64
+        remaining_retries: 2u64
+    }
+    gut_blood.cross_app_oauth.validate_invocation_against_descriptor(inv, desc, 5000u64)?
+
+    let routed = gut_blood.cross_app_oauth.RoutedInvocationV1 {
+        schema_version: 1u64
+        invocation: move inv
+        execution_id: "exec_1"
+        effect: .Write
+        idempotency_key: "idem_1"
+        payload_sha256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    }
+    // Uncertain write without shared atomic dedup MUST NOT retry
+    let no_retry = gut_blood.cross_app_oauth.evaluate_invocation_failover(
+        routed, .Timeout, .Uncertain, .Write, .None, 5000u64
+    )?
+    assert !no_retry.may_try_next
+
+    // Uncertain write WITH shared atomic dedup may retry
+    let ok_retry = gut_blood.cross_app_oauth.evaluate_invocation_failover(
+        routed, .Timeout, .Uncertain, .Write, .SharedAtomic, 5000u64
+    )?
+    assert ok_retry.may_try_next
+}
+
+test "native peer beacon validates authenticated https and expiry" {
+    let beacon = gut_blood.cross_app_oauth.NativePeerBeaconV1 {
+        schema_version: 1u64
+        app_id: "kloks_app"
+        deployment_id: "dep_local_1"
+        endpoint_url: "https://peer.kloks.local/rpc"
+        transport: "authenticated_https"
+        nonce: "nonce_001"
+        issued_at_ms: 1000u64
+        expires_at_ms: 5000u64
+    }
+    gut_blood.cross_app_oauth.validate_native_peer_beacon(beacon, 3000u64)?
+    let expired = try {
+        gut_blood.cross_app_oauth.validate_native_peer_beacon(beacon, 6000u64)?
+        false
+    } catch {
+        gut_blood.cross_app_oauth.CrossAppOAuthError.BeaconExpired => true
+        _ => ?
+    }
+    assert expired
+}
