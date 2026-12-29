@@ -82,7 +82,7 @@ priv fn decode_once(bytes: [u8]) -> Vec<u8> fails { PathError } {
             i += 1u64
         }
     }
-    let _ = try { out.to_str()? } catch { _ => fail .InvalidPercentEncoding }
+    let _ = try { std.bytes.validate_utf8(out.view_of())? } catch { _ => fail .InvalidPercentEncoding }
     std.bytes.Bytes.into_vec(move out)
 }
 
