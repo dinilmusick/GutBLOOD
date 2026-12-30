@@ -1,0 +1,41 @@
+namespace gut_blood.shared_contracts_tests
+
+test "correlation context validates ids and deadline expiry" {
+    let ctx = gut_blood.correlation.CorrelationContext.new("corr-1", "msg-1", "", 1000u64)?
+    assert !gut_blood.correlation.CorrelationContext.is_expired(ctx, 500u64)
+    assert gut_blood.correlation.CorrelationContext.is_expired(ctx, 1001u64)
+}
+
+test "service address key validates segments and canonical display" {
+    let key = gut_blood.correlation.ServiceAddressKey.new("appX", "service-B", "1.0.0")?
+    assert gut_blood.correlation.ServiceAddressKey.canonical(key) == "appX/service-B"
+}
+
+test "lifecycle transitions and structured error contracts" {
+    assert gut_blood.status_contract.can_transition_lifecycle(.Created, .Starting)
+    assert gut_blood.status_contract.can_transition_lifecycle(.Starting, .Running)
+    assert !gut_blood.status_contract.can_transition_lifecycle(.Created, .Running)
+    let err = gut_blood.status_contract.StructuredError.new("E_TIMEOUT", .Timeout, "timed out", true, "corr-1")
+    assert err.retryable
+    assert err.category == .Timeout
+}
+
+test "api_registry and model residency eviction" {
+    let reg = gut_blood.api_registry.ApiRegistry.new()
+    reg.register(gut_blood.api_registry.ApiDescriptor {
+        id: "gut.url.parse"
+        category: .Url
+        description: "Parse URL"
+        pure: true
+    })?
+    assert reg.has("gut.url.parse")
+    assert reg.list_by_category(.Url).len() == 1u64
+
+    let mreg = gut_blood.models.ModelRegistry.with_defaults(300u64)?
+    assert mreg.load_model("minilm")? == .Resident
+    assert mreg.load_model("ettin")? == .Resident
+    assert mreg.resident_memory_mb() == 250u64
+    // Loading whistle (256MB) evicts earlier resident models to fit 300MB budget
+    assert mreg.load_model("whistle")? == .Resident
+    assert mreg.resident_memory_mb() <= 300u64
+}
