@@ -1,0 +1,171 @@
+namespace gut_blood.cross_app_invocation
+
+@derive(Copy, Eq, Show)
+pub enum CapabilityKind {
+    Backend
+    Frontend
+    Workflow
+}
+
+@derive(Copy, Eq, Show)
+pub enum SessionPermission {
+    None
+    Inspect
+    Act
+}
+
+@derive(Show)
+pub struct CapabilityDescriptorV1 {
+    pub schema_version: u64
+    pub app_id: str
+    pub operation_id: str
+    pub revision: str
+    pub display_name: str
+    pub kind: CapabilityKind
+    pub deployment_id: str
+    pub session_permission: SessionPermission
+    pub workflow_id: str
+    pub owner_user_id: str
+    pub source_workspace_id: str
+    pub published: bool
+}
+
+pub fn validate_capability_descriptor(desc: CapabilityDescriptorV1) -> () fails { gut_blood.cross_app_oauth.CrossAppOAuthError } {
+    if desc.schema_version != 1u64 || !gut_blood.identity.valid_identity_id(desc.app_id)
+        || desc.operation_id.trim().is_empty() || desc.revision.trim().is_empty()
+        || desc.display_name.trim().is_empty() {
+        fail .InvalidCapabilityBase
+    }
+    if desc.kind == .Workflow {
+        if !desc.published || desc.workflow_id.trim().is_empty()
+            || desc.owner_user_id.trim().is_empty() || desc.source_workspace_id.trim().is_empty() {
+            fail .InvalidWorkflowPublication
+        }
+        return ()
+    }
+    if desc.deployment_id.trim().is_empty() {
+        fail .InvalidStaticCapability
+    }
+    if desc.kind == .Frontend && desc.session_permission == .None {
+        fail .InvalidStaticCapability
+    }
+    if desc.kind == .Backend && desc.session_permission != .None {
+        fail .InvalidStaticCapability
+    }
+    ()
+}
+
+@derive(Show)
+pub struct ScopedInvocationV1 {
+    pub schema_version: u64
+    pub caller_app_id: str
+    pub target_app_id: str
+    pub audience_app_id: str
+    pub principal_user_id: str
+    pub caller_workspace_id: str
+    pub target_workspace_id: str
+    pub operation_id: str
+    pub expected_revision: str
+    pub operation_kind: CapabilityKind
+    pub frontend_session_id: str
+    pub frontend_consent_id: str
+    pub frontend_permission: SessionPermission
+    pub grant_id: str
+    pub trace_id: str
+    pub active_app_chain: Vec<str>
+    pub deadline_at_ms: u64
+    pub max_depth: u64
+    pub remaining_calls: u64
+    pub remaining_retries: u64
+}
+
+pub fn validate_scoped_invocation(inv: ScopedInvocationV1) -> () fails { gut_blood.cross_app_oauth.CrossAppOAuthError } {
+    if inv.schema_version != 1u64
+        || !gut_blood.identity.valid_identity_id(inv.caller_app_id)
+        || !gut_blood.identity.valid_identity_id(inv.target_app_id)
+        || inv.audience_app_id != inv.target_app_id
+        || inv.principal_user_id.trim().is_empty()
+        || inv.caller_workspace_id.trim().is_empty()
+        || inv.target_workspace_id.trim().is_empty()
+        || inv.operation_id.trim().is_empty()
+        || inv.expected_revision.trim().is_empty()
+        || inv.grant_id.trim().is_empty()
+        || inv.trace_id.trim().is_empty() {
+        fail .InvalidInvocationIdentityOrAudience
+    }
+    if inv.operation_kind == .Frontend {
+        if inv.frontend_session_id.trim().is_empty()
+            || inv.frontend_consent_id.trim().is_empty()
+            || inv.frontend_permission == .None {
+            fail .FrontendRequiresLiveSessionAndConsent
+        }
+    } else if !inv.frontend_session_id.is_empty()
+        || !inv.frontend_consent_id.is_empty()
+        || inv.frontend_permission != .None {
+        fail .NonFrontendSessionNotAllowed
+    }
+    if inv.active_app_chain.is_empty() || inv.active_app_chain.len() > 16u64 {
+        fail .InvalidCallAncestry
+    }
+    let last_idx = inv.active_app_chain.len() - 1u64
+    if inv.active_app_chain[last_idx] != inv.caller_app_id {
+        fail .InvalidCallAncestry
+    }
+    if inv.max_depth < 1u64 || inv.max_depth > 16u64
+        || inv.remaining_calls > 1000u64 || inv.remaining_retries > 20u64 {
+        fail .InvalidExecutionBudget
+    }
+    ()
+}
+
+pub fn check_invocation_budget(inv: ScopedInvocationV1, now_ms: u64) -> () fails { gut_blood.cross_app_oauth.CrossAppOAuthError } {
+    validate_scoped_invocation(inv)?
+    if now_ms >= inv.deadline_at_ms {
+        fail .InvocationDeadlineExceeded
+    }
+    if inv.remaining_calls == 0u64 {
+        fail .CallBudgetExhausted
+    }
+    if inv.active_app_chain.len() >= inv.max_depth {
+        fail .InvalidExecutionBudget
+    }
+    for i in 0..inv.active_app_chain.len() {
+        if inv.active_app_chain[i] == inv.target_app_id {
+            fail .CycleDetectedInAppChain
+        }
+    }
+    ()
+}
+
+pub fn validate_invocation_against_descriptor(
+    inv: ScopedInvocationV1,
+    desc: CapabilityDescriptorV1,
+    now_ms: u64,
+) -> () fails { gut_blood.cross_app_oauth.CrossAppOAuthError } {
+    check_invocation_budget(inv, now_ms)?
+    validate_capability_descriptor(desc)?
+    if desc.app_id != inv.target_app_id
+        || desc.operation_id != inv.operation_id
+        || desc.revision != inv.expected_revision
+        || desc.kind != inv.operation_kind {
+        fail .TargetCapabilityMismatch
+    }
+    if desc.kind == .Workflow && desc.source_workspace_id != inv.target_workspace_id {
+        fail .WorkflowWorkspaceMismatch
+    }
+    if desc.kind == .Frontend && desc.session_permission != inv.frontend_permission {
+        fail .FrontendPermissionMismatch
+    }
+    ()
+}
+
+pub fn validate_authenticated_endpoint(url: str) -> () fails { gut_blood.cross_app_oauth.CrossAppOAuthError } {
+    if url.is_empty() || url.len() > 2048u64 || url.trim() != url {
+        fail .InsecureOrAmbiguousEndpoint
+    }
+    if !url.starts_with("https://") || url.contains("?") || url.contains("#")
+        || url.contains("@") || url.contains("%2f") || url.contains("%2F") || url.contains("%5c") {
+        fail .InsecureOrAmbiguousEndpoint
+    }
+    ()
+}
