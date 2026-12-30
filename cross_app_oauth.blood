@@ -58,6 +58,46 @@ pub struct OAuthClientRegistrationV1 {
     pub verified_hosts: Vec<str>
 }
 
+fn validate_desktop_redirect_uri(candidate: str) -> () fails { CrossAppOAuthError } {
+    let is_v4 = candidate.starts_with("http://127.0.0.1:")
+    let is_v6 = candidate.starts_with("http://[::1]:")
+    if !is_v4 && !is_v6 {
+        fail .DesktopRequiresLoopbackCallback
+    }
+    let slashes = candidate.split("/")
+    if slashes.len() < 4u64 || slashes[3u64].is_empty() {
+        fail .DesktopRequiresLoopbackCallback
+    }
+    ()
+}
+
+fn validate_https_redirect_uri(
+    candidate: str,
+    platform: OAuthPlatform,
+    verified_hosts: [str],
+) -> () fails { CrossAppOAuthError } {
+    if !candidate.starts_with("https://") {
+        fail .WebOrMobileRequiresHttps
+    }
+    let rest_parts = candidate.split("://")
+    if rest_parts.len() < 2u64 {
+        fail .InvalidRedirectUri
+    }
+    let host = rest_parts[1u64].split("/")[0u64]
+    if host.is_empty() || host == "localhost" || host.ends_with(".localhost") || host.contains(":") {
+        fail .WebOrMobileRequiresHttps
+    }
+    if platform == .Ios || platform == .Android {
+        let matched = for i in 0..verified_hosts.len() {
+            if verified_hosts[i] == host { break true }
+        } else { false }
+        if !matched {
+            fail .MobileHostNotVerified
+        }
+    }
+    ()
+}
+
 pub fn validate_oauth_redirect_uri(
     candidate: str,
     platform: OAuthPlatform,
@@ -70,43 +110,9 @@ pub fn validate_oauth_redirect_uri(
         fail .NonCanonicalRedirectUri
     }
     if platform == .Desktop {
-        let is_v4 = candidate.starts_with("http://127.0.0.1:")
-        let is_v6 = candidate.starts_with("http://[::1]:")
-        if !is_v4 && !is_v6 {
-            fail .DesktopRequiresLoopbackCallback
-        }
-        // Require non-root callback path (at least 3 slashes: http://host:port/cb)
-        let slashes = candidate.split("/")
-        if slashes.len() < 4u64 || slashes[3u64].is_empty() {
-            fail .DesktopRequiresLoopbackCallback
-        }
-        return ()
+        return validate_desktop_redirect_uri(candidate)?
     }
-    if !candidate.starts_with("https://") {
-        fail .WebOrMobileRequiresHttps
-    }
-    let rest_parts = candidate.split("://")
-    if rest_parts.len() < 2u64 {
-        fail .InvalidRedirectUri
-    }
-    let host_parts = rest_parts[1u64].split("/")
-    let host = host_parts[0u64]
-    if host.is_empty() || host == "localhost" || host.ends_with(".localhost") || host.contains(":") {
-        fail .WebOrMobileRequiresHttps
-    }
-    if platform == .Ios || platform == .Android {
-        let matched = for i in 0..verified_hosts.len() {
-            if verified_hosts[i] == host {
-                break true
-            }
-        } else {
-            false
-        }
-        if !matched {
-            fail .MobileHostNotVerified
-        }
-    }
-    ()
+    validate_https_redirect_uri(candidate, platform, verified_hosts)?
 }
 
 pub fn validate_oauth_client_registration(reg: OAuthClientRegistrationV1) -> () fails { CrossAppOAuthError } {
