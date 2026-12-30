@@ -58,6 +58,46 @@ pub struct OAuthClientRegistrationV1 {
     pub verified_hosts: Vec<str>
 }
 
+fn validate_desktop_redirect_uri(candidate: str) -> () fails { CrossAppOAuthError } {
+    let is_v4 = candidate.starts_with("http://127.0.0.1:")
+    let is_v6 = candidate.starts_with("http://[::1]:")
+    if !is_v4 && !is_v6 {
+        fail .DesktopRequiresLoopbackCallback
+    }
+    let slashes = candidate.split("/")
+    if slashes.len() < 4u64 || slashes[3u64].is_empty() {
+        fail .DesktopRequiresLoopbackCallback
+    }
+    ()
+}
+
+fn validate_https_redirect_uri(
+    candidate: str,
+    platform: OAuthPlatform,
+    verified_hosts: [str],
+) -> () fails { CrossAppOAuthError } {
+    if !candidate.starts_with("https://") {
+        fail .WebOrMobileRequiresHttps
+    }
+    let rest_parts = candidate.split("://")
+    if rest_parts.len() < 2u64 {
+        fail .InvalidRedirectUri
+    }
+    let host = rest_parts[1u64].split("/")[0u64]
+    if host.is_empty() || host == "localhost" || host.ends_with(".localhost") || host.contains(":") {
+        fail .WebOrMobileRequiresHttps
+    }
+    if platform == .Ios || platform == .Android {
+        let matched = for i in 0..verified_hosts.len() {
+            if verified_hosts[i] == host { break true }
+        } else { false }
+        if !matched {
+            fail .MobileHostNotVerified
+        }
+    }
+    ()
+}
+
 pub fn validate_oauth_redirect_uri(
     candidate: str,
     platform: OAuthPlatform,
@@ -70,43 +110,9 @@ pub fn validate_oauth_redirect_uri(
         fail .NonCanonicalRedirectUri
     }
     if platform == .Desktop {
-        let is_v4 = candidate.starts_with("http://127.0.0.1:")
-        let is_v6 = candidate.starts_with("http://[::1]:")
-        if !is_v4 && !is_v6 {
-            fail .DesktopRequiresLoopbackCallback
-        }
-        // Require non-root callback path (at least 3 slashes: http://host:port/cb)
-        let slashes = candidate.split("/")
-        if slashes.len() < 4u64 || slashes[3u64].is_empty() {
-            fail .DesktopRequiresLoopbackCallback
-        }
-        return ()
+        return validate_desktop_redirect_uri(candidate)?
     }
-    if !candidate.starts_with("https://") {
-        fail .WebOrMobileRequiresHttps
-    }
-    let rest_parts = candidate.split("://")
-    if rest_parts.len() < 2u64 {
-        fail .InvalidRedirectUri
-    }
-    let host_parts = rest_parts[1u64].split("/")
-    let host = host_parts[0u64]
-    if host.is_empty() || host == "localhost" || host.ends_with(".localhost") || host.contains(":") {
-        fail .WebOrMobileRequiresHttps
-    }
-    if platform == .Ios || platform == .Android {
-        let matched = for i in 0..verified_hosts.len() {
-            if verified_hosts[i] == host {
-                break true
-            }
-        } else {
-            false
-        }
-        if !matched {
-            fail .MobileHostNotVerified
-        }
-    }
-    ()
+    validate_https_redirect_uri(candidate, platform, verified_hosts)?
 }
 
 pub fn validate_oauth_client_registration(reg: OAuthClientRegistrationV1) -> () fails { CrossAppOAuthError } {
@@ -132,294 +138,4 @@ pub fn validate_oauth_client_registration(reg: OAuthClientRegistrationV1) -> () 
         validate_oauth_redirect_uri(reg.redirect_uris[i], reg.platform, reg.verified_hosts)?
     }
     ()
-}
-
-@derive(Copy, Eq, Show)
-pub enum CapabilityKind {
-    Backend
-    Frontend
-    Workflow
-}
-
-@derive(Copy, Eq, Show)
-pub enum SessionPermission {
-    None
-    Inspect
-    Act
-}
-
-@derive(Show)
-pub struct CapabilityDescriptorV1 {
-    pub schema_version: u64
-    pub app_id: str
-    pub operation_id: str
-    pub revision: str
-    pub display_name: str
-    pub kind: CapabilityKind
-    pub deployment_id: str
-    pub session_permission: SessionPermission
-    pub workflow_id: str
-    pub owner_user_id: str
-    pub source_workspace_id: str
-    pub published: bool
-}
-
-pub fn validate_capability_descriptor(desc: CapabilityDescriptorV1) -> () fails { CrossAppOAuthError } {
-    if desc.schema_version != 1u64 || !gut_blood.identity.valid_identity_id(desc.app_id)
-        || desc.operation_id.trim().is_empty() || desc.revision.trim().is_empty()
-        || desc.display_name.trim().is_empty() {
-        fail .InvalidCapabilityBase
-    }
-    if desc.kind == .Workflow {
-        if !desc.published || desc.workflow_id.trim().is_empty()
-            || desc.owner_user_id.trim().is_empty() || desc.source_workspace_id.trim().is_empty() {
-            fail .InvalidWorkflowPublication
-        }
-        return ()
-    }
-    if desc.deployment_id.trim().is_empty() {
-        fail .InvalidStaticCapability
-    }
-    if desc.kind == .Frontend && desc.session_permission == .None {
-        fail .InvalidStaticCapability
-    }
-    if desc.kind == .Backend && desc.session_permission != .None {
-        fail .InvalidStaticCapability
-    }
-    ()
-}
-
-@derive(Show)
-pub struct ScopedInvocationV1 {
-    pub schema_version: u64
-    pub caller_app_id: str
-    pub target_app_id: str
-    pub audience_app_id: str
-    pub principal_user_id: str
-    pub caller_workspace_id: str
-    pub target_workspace_id: str
-    pub operation_id: str
-    pub expected_revision: str
-    pub operation_kind: CapabilityKind
-    pub frontend_session_id: str
-    pub frontend_consent_id: str
-    pub frontend_permission: SessionPermission
-    pub grant_id: str
-    pub trace_id: str
-    pub active_app_chain: Vec<str>
-    pub deadline_at_ms: u64
-    pub max_depth: u64
-    pub remaining_calls: u64
-    pub remaining_retries: u64
-}
-
-pub fn validate_scoped_invocation(inv: ScopedInvocationV1) -> () fails { CrossAppOAuthError } {
-    if inv.schema_version != 1u64
-        || !gut_blood.identity.valid_identity_id(inv.caller_app_id)
-        || !gut_blood.identity.valid_identity_id(inv.target_app_id)
-        || inv.audience_app_id != inv.target_app_id
-        || inv.principal_user_id.trim().is_empty()
-        || inv.caller_workspace_id.trim().is_empty()
-        || inv.target_workspace_id.trim().is_empty()
-        || inv.operation_id.trim().is_empty()
-        || inv.expected_revision.trim().is_empty()
-        || inv.grant_id.trim().is_empty()
-        || inv.trace_id.trim().is_empty() {
-        fail .InvalidInvocationIdentityOrAudience
-    }
-    if inv.operation_kind == .Frontend {
-        if inv.frontend_session_id.trim().is_empty()
-            || inv.frontend_consent_id.trim().is_empty()
-            || inv.frontend_permission == .None {
-            fail .FrontendRequiresLiveSessionAndConsent
-        }
-    } else if !inv.frontend_session_id.is_empty()
-        || !inv.frontend_consent_id.is_empty()
-        || inv.frontend_permission != .None {
-        fail .NonFrontendSessionNotAllowed
-    }
-    if inv.active_app_chain.is_empty() || inv.active_app_chain.len() > 16u64 {
-        fail .InvalidCallAncestry
-    }
-    let last_idx = inv.active_app_chain.len() - 1u64
-    if inv.active_app_chain[last_idx] != inv.caller_app_id {
-        fail .InvalidCallAncestry
-    }
-    if inv.max_depth < 1u64 || inv.max_depth > 16u64
-        || inv.remaining_calls > 1000u64 || inv.remaining_retries > 20u64 {
-        fail .InvalidExecutionBudget
-    }
-    ()
-}
-
-pub fn check_invocation_budget(inv: ScopedInvocationV1, now_ms: u64) -> () fails { CrossAppOAuthError } {
-    validate_scoped_invocation(inv)?
-    if now_ms >= inv.deadline_at_ms {
-        fail .InvocationDeadlineExceeded
-    }
-    if inv.remaining_calls == 0u64 {
-        fail .CallBudgetExhausted
-    }
-    if inv.active_app_chain.len() >= inv.max_depth {
-        fail .InvalidExecutionBudget
-    }
-    for i in 0..inv.active_app_chain.len() {
-        if inv.active_app_chain[i] == inv.target_app_id {
-            fail .CycleDetectedInAppChain
-        }
-    }
-    ()
-}
-
-pub fn validate_invocation_against_descriptor(
-    inv: ScopedInvocationV1,
-    desc: CapabilityDescriptorV1,
-    now_ms: u64,
-) -> () fails { CrossAppOAuthError } {
-    check_invocation_budget(inv, now_ms)?
-    validate_capability_descriptor(desc)?
-    if desc.app_id != inv.target_app_id
-        || desc.operation_id != inv.operation_id
-        || desc.revision != inv.expected_revision
-        || desc.kind != inv.operation_kind {
-        fail .TargetCapabilityMismatch
-    }
-    if desc.kind == .Workflow && desc.source_workspace_id != inv.target_workspace_id {
-        fail .WorkflowWorkspaceMismatch
-    }
-    if desc.kind == .Frontend && desc.session_permission != inv.frontend_permission {
-        fail .FrontendPermissionMismatch
-    }
-    ()
-}
-
-pub fn validate_authenticated_endpoint(url: str) -> () fails { CrossAppOAuthError } {
-    if url.is_empty() || url.len() > 2048u64 || url.trim() != url {
-        fail .InsecureOrAmbiguousEndpoint
-    }
-    if !url.starts_with("https://") || url.contains("?") || url.contains("#")
-        || url.contains("@") || url.contains("%2f") || url.contains("%2F") || url.contains("%5c") {
-        fail .InsecureOrAmbiguousEndpoint
-    }
-    ()
-}
-
-@derive(Show)
-pub struct NativePeerBeaconV1 {
-    pub schema_version: u64
-    pub app_id: str
-    pub deployment_id: str
-    pub endpoint_url: str
-    pub transport: str
-    pub nonce: str
-    pub issued_at_ms: u64
-    pub expires_at_ms: u64
-}
-
-pub fn validate_native_peer_beacon(beacon: NativePeerBeaconV1, now_ms: u64) -> () fails { CrossAppOAuthError } {
-    if beacon.schema_version != 1u64
-        || !gut_blood.identity.valid_identity_id(beacon.app_id)
-        || !gut_blood.identity.valid_identity_id(beacon.deployment_id)
-        || beacon.transport != "authenticated_https"
-        || beacon.nonce.trim().is_empty()
-        || beacon.expires_at_ms <= beacon.issued_at_ms {
-        fail .InvalidPeerBeacon
-    }
-    validate_authenticated_endpoint(beacon.endpoint_url)?
-    if now_ms >= beacon.expires_at_ms {
-        fail .BeaconExpired
-    }
-    ()
-}
-
-@derive(Copy, Eq, Show)
-pub enum OperationEffect {
-    Read
-    Write
-}
-
-@derive(Copy, Eq, Show)
-pub enum InvocationDelivery {
-    NotSent
-    Uncertain
-    Acknowledged
-}
-
-@derive(Copy, Eq, Show)
-pub enum InvocationResultClass {
-    Success
-    Unauthorized
-    Forbidden
-    InvalidTarget
-    Unavailable
-    Timeout
-    ApplicationError
-}
-
-@derive(Copy, Eq, Show)
-pub enum DurableDeduplication {
-    None
-    SharedAtomic
-}
-
-@derive(Show)
-pub struct RoutedInvocationV1 {
-    pub schema_version: u64
-    pub invocation: ScopedInvocationV1
-    pub execution_id: str
-    pub effect: OperationEffect
-    pub idempotency_key: str
-    pub payload_sha256: str
-}
-
-@derive(Copy, Eq, Show)
-pub struct FailoverDecisionV1 {
-    pub may_try_next: bool
-    pub code: u64
-}
-
-pub fn validate_routed_invocation(routed: RoutedInvocationV1, now_ms: u64) -> () fails { CrossAppOAuthError } {
-    if routed.schema_version != 1u64
-        || routed.execution_id.trim().is_empty()
-        || routed.payload_sha256.len() != 64u64 {
-        fail .InvalidRoutedInvocation
-    }
-    if routed.effect == .Write && routed.idempotency_key.trim().is_empty() {
-        fail .InvalidRoutedInvocation
-    }
-    check_invocation_budget(routed.invocation, now_ms)?
-    ()
-}
-
-pub fn evaluate_invocation_failover(
-    routed: RoutedInvocationV1,
-    result_class: InvocationResultClass,
-    delivery: InvocationDelivery,
-    authoritative_effect: OperationEffect,
-    durable_dedup: DurableDeduplication,
-    now_ms: u64,
-) -> FailoverDecisionV1 fails { CrossAppOAuthError } {
-    validate_routed_invocation(routed, now_ms)?
-    if authoritative_effect != routed.effect {
-        return FailoverDecisionV1 { may_try_next: false, code: 1u64 }
-    }
-    if result_class == .Unauthorized || result_class == .Forbidden {
-        return FailoverDecisionV1 { may_try_next: false, code: 2u64 }
-    }
-    if result_class == .Success || result_class == .InvalidTarget || result_class == .ApplicationError {
-        return FailoverDecisionV1 { may_try_next: false, code: 3u64 }
-    }
-    if routed.invocation.remaining_retries == 0u64 {
-        return FailoverDecisionV1 { may_try_next: false, code: 4u64 }
-    }
-    if delivery == .NotSent {
-        return FailoverDecisionV1 { may_try_next: true, code: 10u64 }
-    }
-    if routed.effect == .Read {
-        return FailoverDecisionV1 { may_try_next: true, code: 11u64 }
-    }
-    if durable_dedup == .SharedAtomic && !routed.idempotency_key.is_empty() {
-        return FailoverDecisionV1 { may_try_next: true, code: 12u64 }
-    }
-    FailoverDecisionV1 { may_try_next: false, code: 5u64 }
 }

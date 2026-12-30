@@ -43,7 +43,7 @@ test "oauth client registration validates pkce S256 and platform redirect uris" 
 }
 
 test "scoped invocation capability matching cycle detection and failover policy" {
-    let desc = gut_blood.cross_app_oauth.CapabilityDescriptorV1 {
+    let desc = gut_blood.cross_app_invocation.CapabilityDescriptorV1 {
         schema_version: 1u64
         app_id: "kloks_app"
         operation_id: "karma.compute"
@@ -60,7 +60,7 @@ test "scoped invocation capability matching cycle detection and failover policy"
     let chain: Vec<str> = Vec.new()
     chain.push("skipo_root")
     chain.push("atax_app")
-    let inv = gut_blood.cross_app_oauth.ScopedInvocationV1 {
+    let inv = gut_blood.cross_app_invocation.ScopedInvocationV1 {
         schema_version: 1u64
         caller_app_id: "atax_app"
         target_app_id: "kloks_app"
@@ -82,9 +82,9 @@ test "scoped invocation capability matching cycle detection and failover policy"
         remaining_calls: 5u64
         remaining_retries: 2u64
     }
-    gut_blood.cross_app_oauth.validate_invocation_against_descriptor(inv, desc, 5000u64)?
+    gut_blood.cross_app_invocation.validate_invocation_against_descriptor(inv, desc, 5000u64)?
 
-    let routed = gut_blood.cross_app_oauth.RoutedInvocationV1 {
+    let routed = gut_blood.cross_app_failover.RoutedInvocationV1 {
         schema_version: 1u64
         invocation: move inv
         execution_id: "exec_1"
@@ -93,20 +93,20 @@ test "scoped invocation capability matching cycle detection and failover policy"
         payload_sha256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
     }
     // Uncertain write without shared atomic dedup MUST NOT retry
-    let no_retry = gut_blood.cross_app_oauth.evaluate_invocation_failover(
+    let no_retry = gut_blood.cross_app_failover.evaluate_invocation_failover(
         routed, .Timeout, .Uncertain, .Write, .None, 5000u64
     )?
     assert !no_retry.may_try_next
 
     // Uncertain write WITH shared atomic dedup may retry
-    let ok_retry = gut_blood.cross_app_oauth.evaluate_invocation_failover(
+    let ok_retry = gut_blood.cross_app_failover.evaluate_invocation_failover(
         routed, .Timeout, .Uncertain, .Write, .SharedAtomic, 5000u64
     )?
     assert ok_retry.may_try_next
 }
 
 test "native peer beacon validates authenticated https and expiry" {
-    let beacon = gut_blood.cross_app_oauth.NativePeerBeaconV1 {
+    let beacon = gut_blood.cross_app_failover.NativePeerBeaconV1 {
         schema_version: 1u64
         app_id: "kloks_app"
         deployment_id: "dep_local_1"
@@ -116,9 +116,9 @@ test "native peer beacon validates authenticated https and expiry" {
         issued_at_ms: 1000u64
         expires_at_ms: 5000u64
     }
-    gut_blood.cross_app_oauth.validate_native_peer_beacon(beacon, 3000u64)?
+    gut_blood.cross_app_failover.validate_native_peer_beacon(beacon, 3000u64)?
     let expired = try {
-        gut_blood.cross_app_oauth.validate_native_peer_beacon(beacon, 6000u64)?
+        gut_blood.cross_app_failover.validate_native_peer_beacon(beacon, 6000u64)?
         false
     } catch {
         gut_blood.cross_app_oauth.CrossAppOAuthError.BeaconExpired => true

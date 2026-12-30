@@ -1,0 +1,121 @@
+namespace gut_blood.cross_app_failover
+
+@derive(Show)
+pub struct NativePeerBeaconV1 {
+    pub schema_version: u64
+    pub app_id: str
+    pub deployment_id: str
+    pub endpoint_url: str
+    pub transport: str
+    pub nonce: str
+    pub issued_at_ms: u64
+    pub expires_at_ms: u64
+}
+
+pub fn validate_native_peer_beacon(beacon: NativePeerBeaconV1, now_ms: u64) -> () fails { gut_blood.cross_app_oauth.CrossAppOAuthError } {
+    if beacon.schema_version != 1u64
+        || !gut_blood.identity.valid_identity_id(beacon.app_id)
+        || !gut_blood.identity.valid_identity_id(beacon.deployment_id)
+        || beacon.transport != "authenticated_https"
+        || beacon.nonce.trim().is_empty()
+        || beacon.expires_at_ms <= beacon.issued_at_ms {
+        fail .InvalidPeerBeacon
+    }
+    gut_blood.cross_app_invocation.validate_authenticated_endpoint(beacon.endpoint_url)?
+    if now_ms >= beacon.expires_at_ms {
+        fail .BeaconExpired
+    }
+    ()
+}
+
+@derive(Copy, Eq, Show)
+pub enum OperationEffect {
+    Read
+    Write
+}
+
+@derive(Copy, Eq, Show)
+pub enum InvocationDelivery {
+    NotSent
+    Uncertain
+    Acknowledged
+}
+
+@derive(Copy, Eq, Show)
+pub enum InvocationResultClass {
+    Success
+    Unauthorized
+    Forbidden
+    InvalidTarget
+    Unavailable
+    Timeout
+    ApplicationError
+}
+
+@derive(Copy, Eq, Show)
+pub enum DurableDeduplication {
+    None
+    SharedAtomic
+}
+
+@derive(Show)
+pub struct RoutedInvocationV1 {
+    pub schema_version: u64
+    pub invocation: gut_blood.cross_app_invocation.ScopedInvocationV1
+    pub execution_id: str
+    pub effect: OperationEffect
+    pub idempotency_key: str
+    pub payload_sha256: str
+}
+
+@derive(Copy, Eq, Show)
+pub struct FailoverDecisionV1 {
+    pub may_try_next: bool
+    pub code: u64
+}
+
+pub fn validate_routed_invocation(routed: RoutedInvocationV1, now_ms: u64) -> () fails { gut_blood.cross_app_oauth.CrossAppOAuthError } {
+    if routed.schema_version != 1u64
+        || routed.execution_id.trim().is_empty()
+        || routed.payload_sha256.len() != 64u64 {
+        fail .InvalidRoutedInvocation
+    }
+    if routed.effect == .Write && routed.idempotency_key.trim().is_empty() {
+        fail .InvalidRoutedInvocation
+    }
+    gut_blood.cross_app_invocation.check_invocation_budget(routed.invocation, now_ms)?
+    ()
+}
+
+pub fn evaluate_invocation_failover(
+    routed: RoutedInvocationV1,
+    result_class: InvocationResultClass,
+    delivery: InvocationDelivery,
+    authoritative_effect: OperationEffect,
+    durable_dedup: DurableDeduplication,
+    now_ms: u64,
+) -> FailoverDecisionV1 fails { gut_blood.cross_app_oauth.CrossAppOAuthError } {
+    validate_routed_invocation(routed, now_ms)?
+    if authoritative_effect != routed.effect {
+        return FailoverDecisionV1 { may_try_next: false, code: 1u64 }
+    }
+    if result_class == .Unauthorized || result_class == .Forbidden {
+        return FailoverDecisionV1 { may_try_next: false, code: 2u64 }
+    }
+    if result_class == .Success || result_class == .InvalidTarget || result_class == .ApplicationError {
+        return FailoverDecisionV1 { may_try_next: false, code: 3u64 }
+    }
+    if routed.invocation.remaining_retries == 0u64 {
+        return FailoverDecisionV1 { may_try_next: false, code: 4u64 }
+    }
+    if delivery == .NotSent {
+        return FailoverDecisionV1 { may_try_next: true, code: 10u64 }
+    }
+    if routed.effect == .Read {
+        return FailoverDecisionV1 { may_try_next: true, code: 11u64 }
+    }
+    if durable_dedup == .SharedAtomic && !routed.idempotency_key.is_empty() {
+        return FailoverDecisionV1 { may_try_next: true, code: 12u64 }
+    }
+    FailoverDecisionV1 { may_try_next: false, code: 5u64 }
+}

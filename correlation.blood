@@ -1,0 +1,82 @@
+namespace gut_blood.correlation
+
+// Shared correlation, trace, and service identity primitives owned by GutBLOOD.
+// Consumed by KrnlBLOOD, KloksBLOOD (Mycelium Alpha/Omega, Ferna), and SkipoBLOOD.
+
+@derive(Copy, Eq, Show)
+pub enum CorrelationError {
+    EmptyCorrelationId
+    EmptyMessageId
+    EmptyApplicationId
+    EmptyServiceId
+    InvalidSegment
+}
+
+@derive(Show)
+pub struct CorrelationContext {
+    pub correlation_id: str
+    pub message_id: str
+    pub causation_id: str
+    pub deadline_ms: u64
+}
+
+@derive(Show)
+pub struct ServiceAddressKey {
+    pub application_id: str
+    pub service_id: str
+    pub version: str
+}
+
+fn has_valid_segment(value: str) -> bool {
+    let trimmed = value.trim()
+    !trimmed.is_empty() && !trimmed.contains("/") && !trimmed.contains(" ")
+}
+
+pub fn CorrelationContext.new(
+    correlation_id: str,
+    message_id: str,
+    causation_id: str,
+    deadline_ms: u64,
+) -> CorrelationContext fails { CorrelationError } {
+    if correlation_id.trim().is_empty() {
+        fail .EmptyCorrelationId
+    }
+    if message_id.trim().is_empty() {
+        fail .EmptyMessageId
+    }
+    CorrelationContext {
+        correlation_id: correlation_id.trim().clone()
+        message_id: message_id.trim().clone()
+        causation_id: causation_id.trim().clone()
+        deadline_ms
+    }
+}
+
+pub fn CorrelationContext.is_expired(ctx: CorrelationContext, now_ms: u64) -> bool {
+    ctx.deadline_ms > 0u64 && now_ms > ctx.deadline_ms
+}
+
+pub fn ServiceAddressKey.new(
+    application_id: str,
+    service_id: str,
+    version: str,
+) -> ServiceAddressKey fails { CorrelationError } {
+    if application_id.trim().is_empty() {
+        fail .EmptyApplicationId
+    }
+    if service_id.trim().is_empty() {
+        fail .EmptyServiceId
+    }
+    if !has_valid_segment(application_id) || !has_valid_segment(service_id) {
+        fail .InvalidSegment
+    }
+    ServiceAddressKey {
+        application_id: application_id.trim().clone()
+        service_id: service_id.trim().clone()
+        version: version.trim().clone()
+    }
+}
+
+pub fn ServiceAddressKey.canonical(key: ServiceAddressKey) -> str {
+    "${key.application_id}/${key.service_id}"
+}
