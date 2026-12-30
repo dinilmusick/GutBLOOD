@@ -79,42 +79,44 @@ pub struct ScopedInvocationV1 {
     pub remaining_retries: u64
 }
 
-pub fn validate_scoped_invocation(inv: ScopedInvocationV1) -> () fails { gut_blood.cross_app_oauth.CrossAppOAuthError } {
-    if inv.schema_version != 1u64
-        || !gut_blood.identity.valid_identity_id(inv.caller_app_id)
-        || !gut_blood.identity.valid_identity_id(inv.target_app_id)
-        || inv.audience_app_id != inv.target_app_id
-        || inv.principal_user_id.trim().is_empty()
-        || inv.caller_workspace_id.trim().is_empty()
-        || inv.target_workspace_id.trim().is_empty()
-        || inv.operation_id.trim().is_empty()
-        || inv.expected_revision.trim().is_empty()
-        || inv.grant_id.trim().is_empty()
-        || inv.trace_id.trim().is_empty() {
+fn validate_invocation_identity(inv: ScopedInvocationV1) -> () fails { gut_blood.cross_app_oauth.CrossAppOAuthError } {
+    if inv.schema_version != 1u64 || !gut_blood.identity.valid_identity_id(inv.caller_app_id)
+        || !gut_blood.identity.valid_identity_id(inv.target_app_id) || inv.audience_app_id != inv.target_app_id {
         fail .InvalidInvocationIdentityOrAudience
     }
+    if inv.principal_user_id.trim().is_empty() || inv.caller_workspace_id.trim().is_empty()
+        || inv.target_workspace_id.trim().is_empty() || inv.operation_id.trim().is_empty() {
+        fail .InvalidInvocationIdentityOrAudience
+    }
+    if inv.expected_revision.trim().is_empty() || inv.grant_id.trim().is_empty() || inv.trace_id.trim().is_empty() {
+        fail .InvalidInvocationIdentityOrAudience
+    }
+    ()
+}
+
+fn validate_invocation_session_and_budget(inv: ScopedInvocationV1) -> () fails { gut_blood.cross_app_oauth.CrossAppOAuthError } {
     if inv.operation_kind == .Frontend {
-        if inv.frontend_session_id.trim().is_empty()
-            || inv.frontend_consent_id.trim().is_empty()
-            || inv.frontend_permission == .None {
+        if inv.frontend_session_id.trim().is_empty() || inv.frontend_consent_id.trim().is_empty() || inv.frontend_permission == .None {
             fail .FrontendRequiresLiveSessionAndConsent
         }
-    } else if !inv.frontend_session_id.is_empty()
-        || !inv.frontend_consent_id.is_empty()
-        || inv.frontend_permission != .None {
+    } else if !inv.frontend_session_id.is_empty() || !inv.frontend_consent_id.is_empty() || inv.frontend_permission != .None {
         fail .NonFrontendSessionNotAllowed
     }
     if inv.active_app_chain.is_empty() || inv.active_app_chain.len() > 16u64 {
         fail .InvalidCallAncestry
     }
-    let last_idx = inv.active_app_chain.len() - 1u64
-    if inv.active_app_chain[last_idx] != inv.caller_app_id {
+    if inv.active_app_chain[inv.active_app_chain.len() - 1u64] != inv.caller_app_id {
         fail .InvalidCallAncestry
     }
-    if inv.max_depth < 1u64 || inv.max_depth > 16u64
-        || inv.remaining_calls > 1000u64 || inv.remaining_retries > 20u64 {
+    if inv.max_depth < 1u64 || inv.max_depth > 16u64 || inv.remaining_calls > 1000u64 || inv.remaining_retries > 20u64 {
         fail .InvalidExecutionBudget
     }
+    ()
+}
+
+pub fn validate_scoped_invocation(inv: ScopedInvocationV1) -> () fails { gut_blood.cross_app_oauth.CrossAppOAuthError } {
+    validate_invocation_identity(inv)?
+    validate_invocation_session_and_budget(inv)?
     ()
 }
 
