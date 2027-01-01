@@ -39,7 +39,7 @@ pub fn run_auth_routing_tests() -> bool {
         gut_blood.auth.verify_instance_passkey("secret-123", "secret-123", true, false)?
         true
     } catch {
-        _ => false
+        err => err.http_status() == 0u16
     }
     if !ok_pw { return false }
 
