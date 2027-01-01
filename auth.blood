@@ -1,6 +1,6 @@
 namespace gut_blood.auth
 
-// Auth, Capability, OAuth, and Cross-App Invocation contracts
+// Auth, Capability, OAuth, Passkey, Session Cache, and Cross-App Invocation contracts
 // Parity with GutTS src/auth/* (LuthAuth, CapabilityContract, CrossAppInvocation).
 // For cryptographic JWT/TLS verification, pair with anomalyco/blood pkg/jwt and ahmethacibalgil/blood-edict.
 
@@ -11,6 +11,11 @@ pub enum AuthError {
     UnauthorizedScope
     ExpiredSession
     MissingCapability
+    EmptyPasskey
+    InvalidPasskey
+    MissingPasskeyConfig
+    PasskeyRateLimited
+    AuthProviderUnavailable
 }
 
 @derive(Copy, Eq, Show)
@@ -18,6 +23,15 @@ pub enum AuthMode {
     LuthOAuth
     ApplicationToken
     NativeOAuth
+    InstancePasskey
+}
+
+@derive(Copy, Eq, Show)
+pub enum SessionCacheStatus {
+    Fresh
+    StaleRevalidate
+    Expired
+    Missing
 }
 
 @derive(Show)
@@ -36,6 +50,22 @@ pub struct AuthSession {
 }
 
 @derive(Show)
+pub struct SessionCacheEntry {
+    pub session: AuthSession
+    pub validated_at_ms: u64
+    pub source_version: str
+}
+
+@derive(Show)
+pub struct AuthFailureLog {
+    pub code: str
+    pub status: u16
+    pub message: str
+    pub mode: AuthMode
+    pub timestamp_ms: u64
+}
+
+@derive(Show)
 pub struct CrossAppInvocation {
     pub caller_app_id: str
     pub target_app_id: str
@@ -44,8 +74,106 @@ pub struct CrossAppInvocation {
     pub correlation_id: str
 }
 
+pub fn AuthError.http_status(err: AuthError) -> u16 {
+    match err {
+        .EmptyPasskey => 400u16,
+        .InvalidPasskey => 401u16,
+        .ExpiredSession => 401u16,
+        .UnauthorizedScope => 403u16,
+        .InvalidAppId => 403u16,
+        .InvalidTarget => 400u16,
+        .MissingCapability => 403u16,
+        .PasskeyRateLimited => 429u16,
+        .MissingPasskeyConfig => 503u16,
+        .AuthProviderUnavailable => 503u16,
+    }
+}
+
+pub fn AuthError.code(err: AuthError) -> str {
+    match err {
+        .InvalidAppId => "AUTH_INVALID_APP_ID",
+        .InvalidTarget => "AUTH_INVALID_TARGET",
+        .UnauthorizedScope => "AUTH_UNAUTHORIZED_SCOPE",
+        .ExpiredSession => "AUTH_SESSION_EXPIRED",
+        .MissingCapability => "AUTH_MISSING_CAPABILITY",
+        .EmptyPasskey => "AUTH_EMPTY_PASSKEY",
+        .InvalidPasskey => "AUTH_INVALID_PASSKEY",
+        .MissingPasskeyConfig => "AUTH_PASSKEY_NOT_CONFIGURED",
+        .PasskeyRateLimited => "AUTH_PASSKEY_RATE_LIMITED",
+        .AuthProviderUnavailable => "AUTH_PROVIDER_UNAVAILABLE",
+    }
+}
+
+pub fn AuthError.to_user_message(err: AuthError) -> str {
+    match err {
+        .EmptyPasskey => "Please enter your instance passkey before signing in.",
+        .InvalidPasskey => "Invalid instance passkey. Double-check your key and try again.",
+        .MissingPasskeyConfig => "Instance passkey sign-in is not configured on this server. Set the passkey secret or sign in with Google.",
+        .PasskeyRateLimited => "Too many passkey attempts. Wait a moment and try again.",
+        .AuthProviderUnavailable => "Authentication service is temporarily unavailable. Please try again.",
+        .ExpiredSession => "Your session has expired. Please sign in again.",
+        .UnauthorizedScope => "You do not have permission to perform this action.",
+        .InvalidAppId => "Session application ID does not match this request.",
+        .InvalidTarget => "Invalid authentication target.",
+        .MissingCapability => "Required capability grant is missing.",
+    }
+}
+
+pub fn format_auth_failure_log(err: AuthError, mode: AuthMode, timestamp_ms: u64) -> AuthFailureLog {
+    AuthFailureLog {
+        code: err.code(),
+        status: err.http_status(),
+        message: err.to_user_message(),
+        mode: mode,
+        timestamp_ms: timestamp_ms,
+    }
+}
+
 pub fn AuthSession.is_expired(sess: AuthSession, now_ms: u64) -> bool {
     now_ms >= sess.expires_at_ms
+}
+
+/// Evaluates whether a cached session can be rendered immediately on reload
+/// without blocking the UI behind a "Checking session…" spinner.
+pub fn evaluate_cached_session(
+    has_entry: bool,
+    entry: SessionCacheEntry,
+    now_ms: u64,
+    max_fresh_ms: u64,
+) -> SessionCacheStatus {
+    if !has_entry {
+        return .Missing
+    }
+    if entry.session.is_expired(now_ms) {
+        return .Expired
+    }
+    if now_ms <= entry.validated_at_ms + max_fresh_ms {
+        return .Fresh
+    }
+    .StaleRevalidate
+}
+
+/// Validates an instance passkey login attempt with explicit error surfacing
+/// instead of silently failing on missing configuration or invalid input.
+pub fn verify_instance_passkey(
+    submitted: str,
+    configured_passkey: str,
+    has_config: bool,
+    rate_limited: bool,
+) -> () fails { AuthError } {
+    if submitted.trim().is_empty() {
+        fail .EmptyPasskey
+    }
+    if rate_limited {
+        fail .PasskeyRateLimited
+    }
+    if !has_config || configured_passkey.trim().is_empty() {
+        fail .MissingPasskeyConfig
+    }
+    if submitted != configured_passkey {
+        fail .InvalidPasskey
+    }
+    ()
 }
 
 pub fn AuthSession.has_scope(sess: AuthSession, capability_id: str, scope: str) -> bool {
