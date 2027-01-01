@@ -1,8 +1,6 @@
 namespace gut_blood.auth
 
-// Auth, Capability, OAuth, Passkey, Session Cache, and Cross-App Invocation contracts
-// Parity with GutTS src/auth/* (LuthAuth, CapabilityContract, CrossAppInvocation).
-// For cryptographic JWT/TLS verification, pair with anomalyco/blood pkg/jwt and ahmethacibalgil/blood-edict.
+// Auth, Capability, OAuth, Passkey, Session Cache, and Cross-App Invocation contracts (GutTS src/auth/* parity).
 
 @derive(Copy, Eq, Show)
 pub enum AuthError {
@@ -120,59 +118,25 @@ pub fn AuthError.to_user_message(err: AuthError) -> str {
 }
 
 pub fn format_auth_failure_log(err: AuthError, mode: AuthMode, timestamp_ms: u64) -> AuthFailureLog {
-    AuthFailureLog {
-        code: err.code(),
-        status: err.http_status(),
-        message: err.to_user_message(),
-        mode: mode,
-        timestamp_ms: timestamp_ms,
-    }
+    AuthFailureLog { code: err.code(), status: err.http_status(), message: err.to_user_message(), mode: mode, timestamp_ms: timestamp_ms }
 }
 
 pub fn AuthSession.is_expired(sess: AuthSession, now_ms: u64) -> bool {
     now_ms >= sess.expires_at_ms
 }
 
-/// Evaluates whether a cached session can be rendered immediately on reload
-/// without blocking the UI behind a "Checking session…" spinner.
-pub fn evaluate_cached_session(
-    has_entry: bool,
-    entry: SessionCacheEntry,
-    now_ms: u64,
-    max_fresh_ms: u64,
-) -> SessionCacheStatus {
-    if !has_entry {
-        return .Missing
-    }
-    if entry.session.is_expired(now_ms) {
-        return .Expired
-    }
-    if now_ms <= entry.validated_at_ms + max_fresh_ms {
-        return .Fresh
-    }
+pub fn evaluate_cached_session(has_entry: bool, entry: SessionCacheEntry, now_ms: u64, max_fresh_ms: u64) -> SessionCacheStatus {
+    if !has_entry { return .Missing }
+    if entry.session.is_expired(now_ms) { return .Expired }
+    if now_ms <= entry.validated_at_ms + max_fresh_ms { return .Fresh }
     .StaleRevalidate
 }
 
-/// Validates an instance passkey login attempt with explicit error surfacing
-/// instead of silently failing on missing configuration or invalid input.
-pub fn verify_instance_passkey(
-    submitted: str,
-    configured_passkey: str,
-    has_config: bool,
-    rate_limited: bool,
-) -> () fails { AuthError } {
-    if submitted.trim().is_empty() {
-        fail .EmptyPasskey
-    }
-    if rate_limited {
-        fail .PasskeyRateLimited
-    }
-    if !has_config || configured_passkey.trim().is_empty() {
-        fail .MissingPasskeyConfig
-    }
-    if submitted != configured_passkey {
-        fail .InvalidPasskey
-    }
+pub fn verify_instance_passkey(submitted: str, configured_passkey: str, has_config: bool, rate_limited: bool) -> () fails { AuthError } {
+    if submitted.trim().is_empty() { fail .EmptyPasskey }
+    if rate_limited { fail .PasskeyRateLimited }
+    if !has_config || configured_passkey.trim().is_empty() { fail .MissingPasskeyConfig }
+    if submitted != configured_passkey { fail .InvalidPasskey }
     ()
 }
 
@@ -189,23 +153,10 @@ pub fn AuthSession.has_scope(sess: AuthSession, capability_id: str, scope: str) 
     false
 }
 
-/// Default-deny cross-app invocation authorization check.
-pub fn authorize_cross_app_invocation(
-    sess: AuthSession,
-    inv: CrossAppInvocation,
-    now_ms: u64,
-) -> () fails { AuthError } {
-    if inv.caller_app_id.trim().is_empty() || inv.target_app_id.trim().is_empty() {
-        fail .InvalidTarget
-    }
-    if sess.app_id != inv.caller_app_id {
-        fail .InvalidAppId
-    }
-    if sess.is_expired(now_ms) {
-        fail .ExpiredSession
-    }
-    if !sess.has_scope(inv.capability_id, inv.required_scope) {
-        fail .UnauthorizedScope
-    }
+pub fn authorize_cross_app_invocation(sess: AuthSession, inv: CrossAppInvocation, now_ms: u64) -> () fails { AuthError } {
+    if inv.caller_app_id.trim().is_empty() || inv.target_app_id.trim().is_empty() { fail .InvalidTarget }
+    if sess.app_id != inv.caller_app_id { fail .InvalidAppId }
+    if sess.is_expired(now_ms) { fail .ExpiredSession }
+    if !sess.has_scope(inv.capability_id, inv.required_scope) { fail .UnauthorizedScope }
     ()
 }
