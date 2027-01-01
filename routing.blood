@@ -53,19 +53,19 @@ pub fn normalize_route_path(raw: str) -> str {
 
 /// Returns true for paths that must be served as real static files (or real 404),
 /// never intercepted by the SPA index.html fallback.
-pub fn is_static_asset_path(path: str) -> bool {
-    let p = normalize_route_path(path)
-    if p == "/robots.txt"
+fn has_static_prefix(p: str) -> bool {
+    p == "/robots.txt"
         || p == "/favicon.ico"
         || p == "/install.sh"
         || p == "/install.ps1"
         || p == "/manifest.json"
-        || p == "/sitemap.xml" {
-        return true
-    }
-    if p.starts_with("/assets/") || p.starts_with("/static/") || p.starts_with("/downloads/") {
-        return true
-    }
+        || p == "/sitemap.xml"
+        || p.starts_with("/assets/")
+        || p.starts_with("/static/")
+        || p.starts_with("/downloads/")
+}
+
+fn has_static_extension(p: str) -> bool {
     p.ends_with(".sh")
         || p.ends_with(".ps1")
         || p.ends_with(".txt")
@@ -80,6 +80,11 @@ pub fn is_static_asset_path(path: str) -> bool {
         || p.ends_with(".wasm")
         || p.ends_with(".xml")
         || p.ends_with(".map")
+}
+
+pub fn is_static_asset_path(path: str) -> bool {
+    let p = normalize_route_path(path)
+    has_static_prefix(p) || has_static_extension(p)
 }
 
 /// Resolves a request path against known module IDs for both Worker edge routing
