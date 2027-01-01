@@ -1,7 +1,5 @@
 namespace gut_blood.tests.auth_routing
 
-use gut_blood.auth
-use gut_blood.routing
 
 pub fn run_auth_routing_tests() -> bool {
     // 1. Passkey verification & explicit error mapping
