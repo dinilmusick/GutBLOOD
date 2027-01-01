@@ -1,0 +1,141 @@
+namespace gut_blood.routing
+
+// SPA routing, deep-linking, static-asset exclusion, and 404 resolution contracts.
+// Shared cross-compatibility contract: BE=Blood/KloksBLOOD, FE=FloksTS/React (Atax remotes).
+// Excludes real static files (/robots.txt, /favicon.ico, /install.sh, /install.ps1, etc.)
+// and /api/* from SPA fallback so unknown routes return 404 instead of silently serving "/".
+
+@derive(Copy, Eq, Show)
+pub enum RouteKind {
+    Home
+    Module
+    StaticAsset
+    Api
+    NotFound
+}
+
+@derive(Show)
+pub struct RouteResolution {
+    pub kind: RouteKind
+    pub normalized_path: str
+    pub module_id: str
+    pub status_code: u16
+    pub allow_spa_fallback: bool
+}
+
+/// Normalizes a raw URL path: strips query string and fragment, trims whitespace,
+/// ensures leading slash, and removes trailing slash except for root "/".
+pub fn normalize_route_path(raw: str) -> str {
+    let trimmed = raw.trim()
+    if trimmed.is_empty() {
+        return "/"
+    }
+    let q_parts = trimmed.split("?")
+    let no_q = q_parts[0u64]
+    let f_parts = no_q.split("#")
+    let path_only = f_parts[0u64].trim()
+    if path_only.is_empty() || path_only == "/" {
+        return "/"
+    }
+    let segs = path_only.split("/")
+    let clean: Vec<str> = Vec.new()
+    for i in 0..segs.len() {
+        let s = segs[i].trim()
+        if !s.is_empty() {
+            clean.push(s.clone())
+        }
+    }
+    if clean.is_empty() {
+        return "/"
+    }
+    "/${std.text.join(clean, "/")}"
+}
+
+/// Returns true for paths that must be served as real static files (or real 404),
+/// never intercepted by the SPA index.html fallback.
+fn has_static_prefix(p: str) -> bool {
+    p == "/robots.txt"
+        || p == "/favicon.ico"
+        || p == "/install.sh"
+        || p == "/install.ps1"
+        || p == "/manifest.json"
+        || p == "/sitemap.xml"
+        || p.starts_with("/assets/")
+        || p.starts_with("/static/")
+        || p.starts_with("/downloads/")
+}
+
+fn has_static_extension(p: str) -> bool {
+    p.ends_with(".sh")
+        || p.ends_with(".ps1")
+        || p.ends_with(".txt")
+        || p.ends_with(".ico")
+        || p.ends_with(".svg")
+        || p.ends_with(".png")
+        || p.ends_with(".jpg")
+        || p.ends_with(".js")
+        || p.ends_with(".mjs")
+        || p.ends_with(".css")
+        || p.ends_with(".json")
+        || p.ends_with(".wasm")
+        || p.ends_with(".xml")
+        || p.ends_with(".map")
+}
+
+pub fn is_static_asset_path(path: str) -> bool {
+    let p = normalize_route_path(path)
+    has_static_prefix(p) || has_static_extension(p)
+}
+
+/// Resolves a request path against known module IDs for both Worker edge routing
+/// and FloksTS/React client deep-linking.
+pub fn resolve_route(raw_path: str, known_modules: Vec<str>) -> RouteResolution {
+    let p = normalize_route_path(raw_path)
+    if p == "/" {
+        return RouteResolution {
+            kind: .Home,
+            normalized_path: p,
+            module_id: "",
+            status_code: 200u16,
+            allow_spa_fallback: true,
+        }
+    }
+    if p == "/api" || p.starts_with("/api/") {
+        return RouteResolution {
+            kind: .Api,
+            normalized_path: p,
+            module_id: "",
+            status_code: 200u16,
+            allow_spa_fallback: false,
+        }
+    }
+    if is_static_asset_path(p) {
+        return RouteResolution {
+            kind: .StaticAsset,
+            normalized_path: p,
+            module_id: "",
+            status_code: 200u16,
+            allow_spa_fallback: false,
+        }
+    }
+    let parts = p.split("/")
+    let head = if parts.len() > 1u64 { parts[1u64] } else { "" }
+    for i in 0..known_modules.len() {
+        if known_modules[i] == head {
+            return RouteResolution {
+                kind: .Module,
+                normalized_path: p,
+                module_id: head.clone(),
+                status_code: 200u16,
+                allow_spa_fallback: true,
+            }
+        }
+    }
+    RouteResolution {
+        kind: .NotFound,
+        normalized_path: p,
+        module_id: "",
+        status_code: 404u16,
+        allow_spa_fallback: false,
+    }
+}

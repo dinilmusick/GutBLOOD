@@ -1,0 +1,108 @@
+namespace gut_blood.tests.auth_routing
+
+
+pub fn run_auth_routing_tests() -> bool {
+    // 1. Passkey verification & explicit error mapping
+    let empty_err = try {
+        gut_blood.auth.verify_instance_passkey("   ", "secret-123", true, false)?
+        false
+    } catch {
+        err => err == .EmptyPasskey && err.http_status() == 400u16
+    }
+    if !empty_err { return false }
+
+    let missing_cfg = try {
+        gut_blood.auth.verify_instance_passkey("secret-123", "", false, false)?
+        false
+    } catch {
+        err => err == .MissingPasskeyConfig && err.http_status() == 503u16
+    }
+    if !missing_cfg { return false }
+
+    let invalid_pw = try {
+        gut_blood.auth.verify_instance_passkey("wrong", "secret-123", true, false)?
+        false
+    } catch {
+        err => err == .InvalidPasskey && err.http_status() == 401u16
+    }
+    if !invalid_pw { return false }
+
+    let rate_lim = try {
+        gut_blood.auth.verify_instance_passkey("secret-123", "secret-123", true, true)?
+        false
+    } catch {
+        err => err == .PasskeyRateLimited && err.http_status() == 429u16
+    }
+    if !rate_lim { return false }
+
+    let ok_pw = try {
+        gut_blood.auth.verify_instance_passkey("secret-123", "secret-123", true, false)?
+        true
+    } catch {
+        err => err.http_status() == 0u16
+    }
+    if !ok_pw { return false }
+
+    // 2. Session cache evaluation (prevents reload spinner flash)
+    let sess = gut_blood.auth.AuthSession {
+        subject_id: "user-1",
+        app_id: "ataverse",
+        mode: .InstancePasskey,
+        expires_at_ms: 2000u64,
+        grants: Vec.new(),
+    }
+    let entry = gut_blood.auth.SessionCacheEntry {
+        session: sess,
+        validated_at_ms: 1000u64,
+        source_version: "0.3.2",
+    }
+    if gut_blood.auth.evaluate_cached_session(false, entry, 1100u64, 300u64) != .Missing {
+        return false
+    }
+    if gut_blood.auth.evaluate_cached_session(true, entry, 1200u64, 300u64) != .Fresh {
+        return false
+    }
+    if gut_blood.auth.evaluate_cached_session(true, entry, 1500u64, 300u64) != .StaleRevalidate {
+        return false
+    }
+    if gut_blood.auth.evaluate_cached_session(true, entry, 2500u64, 300u64) != .Expired {
+        return false
+    }
+
+    // 3. Routing, deep-linking, static asset exclusion, and 404
+    let modules: Vec<str> = Vec.new()
+    modules.push("techne")
+    modules.push("neura")
+    modules.push("hydra")
+    modules.push("terra")
+    modules.push("ferna")
+    modules.push("agora")
+    modules.push("settings")
+
+    let r_home = gut_blood.routing.resolve_route("/", modules)
+    if r_home.kind != .Home || r_home.status_code != 200u16 { return false }
+
+    let r_mod = gut_blood.routing.resolve_route("/techne/flows?tab=1", modules)
+    if r_mod.kind != .Module || r_mod.module_id != "techne" || r_mod.status_code != 200u16 {
+        return false
+    }
+
+    let r_sh = gut_blood.routing.resolve_route("/install.sh", modules)
+    if r_sh.kind != .StaticAsset || r_sh.allow_spa_fallback { return false }
+
+    let r_ps1 = gut_blood.routing.resolve_route("/install.ps1", modules)
+    if r_ps1.kind != .StaticAsset || r_ps1.allow_spa_fallback { return false }
+
+    let r_robots = gut_blood.routing.resolve_route("/robots.txt", modules)
+    if r_robots.kind != .StaticAsset || r_robots.allow_spa_fallback { return false }
+
+    let r_fav = gut_blood.routing.resolve_route("/favicon.ico", modules)
+    if r_fav.kind != .StaticAsset || r_fav.allow_spa_fallback { return false }
+
+    let r_404 = gut_blood.routing.resolve_route("/does-not-exist", modules)
+    if r_404.kind != .NotFound || r_404.status_code != 404u16 || r_404.allow_spa_fallback {
+        return false
+    }
+
+    true
+}
